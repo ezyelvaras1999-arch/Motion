@@ -45,24 +45,28 @@ namespace
 	int g_poseKey = 0;
 	typedef int (__cdecl * FreeClimbStateFn)();
 	typedef int (__cdecl * SoftTargetHandoffFn)(float *, float *);
-	INIT_ONCE g_interopOnce = INIT_ONCE_STATIC_INIT;
+	volatile LONG g_interopState = 0; // 0 = not checked, 1 = resolving, 2 = resolved
 	FreeClimbStateFn g_freeClimbState = NULL;
 	SoftTargetHandoffFn g_softTargetHandoff = NULL;
 	HMODULE g_freeClimbModule = NULL;
 	HMODULE g_softTargetModule = NULL;
 
-	BOOL CALLBACK ResolveInterop(PINIT_ONCE, PVOID, PVOID *)
+	void ResolveInterop()
 	{
 		g_freeClimbModule = GetModuleHandleA("FreeClimbLE.dll");
 		if(g_freeClimbModule) g_freeClimbState = (FreeClimbStateFn)GetProcAddress(g_freeClimbModule, "FreeClimbLE_GetTraversalState");
 		g_softTargetModule = GetModuleHandleA("SoftTargetLE.dll");
 		if(g_softTargetModule) g_softTargetHandoff = (SoftTargetHandoffFn)GetProcAddress(g_softTargetModule, "SoftTargetLE_GetParkourHandoff");
-		return TRUE;
 	}
 
 	bool YieldToOtherMovement(UInt32 flags)
 	{
-		InitOnceExecuteOnce(&g_interopOnce, ResolveInterop, NULL, NULL);
+		if(InterlockedCompareExchange(&g_interopState, 1, 0) == 0)
+		{
+			ResolveInterop();
+			InterlockedExchange(&g_interopState, 2);
+		}
+		else while(InterlockedCompareExchange(&g_interopState, 0, 0) == 1) Sleep(0);
 		if(g_freeClimbModule)
 		{
 			// Fail closed if FreeClimb is present but lacks the optional state API.
