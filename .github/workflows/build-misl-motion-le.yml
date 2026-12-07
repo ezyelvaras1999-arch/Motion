@@ -234,15 +234,29 @@ jobs:
             throw "A compilacao falhou (codigo $LASTEXITCODE). Veja o build.log."
           }
 
-      - name: Reunir o resultado
+      - name: Criar pacote instalavel e reunir diagnosticos
         if: always()
         shell: pwsh
         run: |
           $out = Join-Path $env:GITHUB_WORKSPACE 'out'
           New-Item -ItemType Directory -Force $out | Out-Null
+          $dll = $null
           if ($env:SKSE_ROOT) {
-            Get-ChildItem $env:SKSE_ROOT -Recurse -Filter MISLMotionLE.dll -ErrorAction SilentlyContinue |
-              Copy-Item -Destination $out
+            $dll = Get-ChildItem $env:SKSE_ROOT -Recurse -Filter MISLMotionLE.dll -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+          if ($dll) {
+            $package = Join-Path $env:GITHUB_WORKSPACE 'package\MISLMotionLE-Phase2'
+            $pluginDir = Join-Path $package 'Data\SKSE\Plugins'
+            New-Item -ItemType Directory -Force $pluginDir | Out-Null
+            Copy-Item $dll.FullName (Join-Path $pluginDir 'MISLMotionLE.dll') -Force
+            Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'INSTALL-TEST-PHASE2.txt') (Join-Path $package 'README.txt') -Force
+            Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'THIRD-PARTY-NOTICES.txt') (Join-Path $package 'THIRD-PARTY-NOTICES.txt') -Force
+            Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'misl-motion-le\FREECLIMB-GPL-3.0.txt') (Join-Path $package 'FREECLIMB-GPL-3.0.txt') -Force
+            $installZip = Join-Path $out 'MISLMotionLE-Phase2-LE.zip'
+            Compress-Archive -Path (Join-Path $package '*') -DestinationPath $installZip -CompressionLevel Optimal -Force
+            Write-Host "Installable package created: $installZip"
+          } else {
+            Write-Host 'MISLMotionLE.dll was not found; no installable package was created.'
           }
           $log = Join-Path $env:GITHUB_WORKSPACE 'build.log'
           if (Test-Path $log) { Copy-Item $log $out }
@@ -253,7 +267,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: resultado
+          name: MISLMotionLE-Phase2-LE
           path: out
           if-no-files-found: warn
 
