@@ -10,9 +10,13 @@ When SKSE sends `DataLoaded`, the plugin starts a background read-only inspectio
 
 It reads the MISL v1 container and loads only neutral walk/run start, loop and stop clips for eight directions. It decodes AUXQ/OUTQ/OUTT to the LE 99-bone pose and applies the selected pose to the player skeleton. It does not load FEAT, jumps, vaults or environmental data. The `.misl` file is not included in this repository; install the separate MISL resource in the test profile.
 
+When FreeRun LE is installed, the plugin reads the graph variable `SkyParkourSliding` and releases its pose while FreeRun controls a slide. The log also reports the player skeleton's core pelvis/spine/leg entry and scene-node bindings. **82/99 bound bones is the expected maximum for this rig**: 17 engine-owned entries are deliberately excluded.
+
 Log:
 
 `Documents\My Games\Skyrim\SKSE\MISLMotionLE.log`
+
+During play, look for `MISL state`, `MISL handoff` and `pose:` lines. The handoff should report `FreeRun.SkyParkourSliding=read/1` during a slide. The `pose:` line reports how many pose passes the scene update applied and whether the engine overwrote them afterward.
 
 ## Build in GitHub Actions
 

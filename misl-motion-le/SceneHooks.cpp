@@ -859,6 +859,11 @@ bool SceneHooksIsPlaying()
 	return g_frameActive != 0;
 }
 
+bool SceneHooksPoseRequested()
+{
+	return g_reqActive != 0;
+}
+
 bool SceneHooksPoseFaulted()
 {
 	return InterlockedExchange(&g_fault, 0) != 0;
@@ -954,6 +959,13 @@ bool SceneHooksRefreshTarget()
 	InterlockedExchange(&g_inPose, 0);
 
 	_MESSAGE("pose engine: skeleton target refreshed - root %08X, flat table %08X (%u entries), %u of 99 bones bound (%lu ms)", root, flat, n, bound, (unsigned long)(GetTickCount() - tBind));
+	static const int coreBones[] = { 4, 5, 24, 25, 26, 6, 7, 8, 9, 10, 11 };
+	for(size_t i = 0; i < sizeof(coreBones) / sizeof(coreBones[0]); ++i)
+	{
+		const int bone = coreBones[i];
+		_MESSAGE("pose engine: core bone %d (%s) -> entry %d, scene node %08X", bone,
+			fc::canonicalBoneNames[bone].data(), g_boneEntry[bone], g_boneNode[bone]);
+	}
 	return bound > 0;
 }
 

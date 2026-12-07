@@ -2,6 +2,10 @@
 
 O MISLMotionLE descobre estas APIs por `GetProcAddress`; não faz link nem exige os outros plugins.
 
+## FreeRun LE
+
+Não precisa de exportação nem de alteração no FreeRun. A DLL consulta a variável de animação `SkyParkourSliding` no graph do jogador. Enquanto for verdadeira, liberta a pose MISL para o graph do jogo/FreeRun e regista a entrada e saída do handoff. Se a variável não existir no graph ativo, o log mostra `unavailable`; nesse caso o movimento continua sem handoff e o teste deve ser reportado.
+
 ## FreeClimb LE
 
 Após `GameplayStatus` em `freeclimb-le/Gameplay.cpp`, acrescenta:

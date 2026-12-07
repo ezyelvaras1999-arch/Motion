@@ -25,9 +25,9 @@ O DLL lê os ranges selecionados do próprio MISL: decodifica AUXQ/OUTQ/OUTT par
 A locomoção no chão faz zero raycasts e não percorre o mundo. O custo dos sensores do SoftTarget/RaySense fica separado.
 
 - **FreeClimb:** o DLL consulta opcionalmente `FreeClimbLE_GetTraversalState`. Cede a pose em cling, top-out, hop e catch e retoma em idle. Se o FreeClimb estiver carregado mas não exportar a consulta, o MISLMotionLE fica inativo por segurança. A pequena exportação está em [COMPATIBILITY-HANDOFFS.md](COMPATIBILITY-HANDOFFS.md).
-- **FreeRun:** o workspace não contém o código-fonte do FreeRun. A fronteira proposta reaproveita a distância frontal já calculada pelo SoftTarget: abaixo de `obsMinDist`, o MISLMotionLE cede durante avanço rápido. A DLL já procura essa API opcional; falta adicioná-la ao SoftTarget para ligar a leitura em cache. Não há um segundo conjunto de raios.
+- **FreeRun:** a DLL consulta `SkyParkourSliding` no animation graph e liberta a pose MISL enquanto o slide está ativo. Esta leitura não precisa de exportação do FreeRun nem adiciona sondas ambientais. A deteção de outros movimentos do FreeRun (vault, ledge, roll) ainda não faz parte desta fase.
 
-A ausência de sondagens não garante sozinha a compatibilidade de pose: ambos os sistemas têm de ceder no momento correto. O teste deve confirmar a troca real, incluindo a ausência de uma zona morta no limite.
+A ausência de sondagens não garante sozinha a compatibilidade de pose: ambos os sistemas têm de ceder no momento correto. O teste deve confirmar a troca real do slide e verificar no log que a variável foi lida e que o MISL libertou a pose.
 
 ## Teste previsto
 

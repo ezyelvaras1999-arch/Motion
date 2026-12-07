@@ -18,11 +18,12 @@ Primeiro teste recomendado
 
 FreeClimb / FreeRun
 - FreeClimb: para usar os dois juntos, acrescenta a exportação opcional FreeClimbLE_GetTraversalState ao teu projeto FreeClimb e recompila-o. Sem essa exportação, o MISLMotionLE cede sempre enquanto o DLL FreeClimb estiver carregado, por segurança.
-- FreeRun: a fronteira opcional com o SoftTarget/RaySense está descrita em COMPATIBILITY-HANDOFFS.md. Sem a exportação SoftTargetLE_GetParkourHandoff, não há cedência baseada em distância; testa inicialmente com FreeRun desligado.
+- FreeRun: testa primeiro a locomoção sem slide; depois inicia e termina vários slides. Durante cada slide, o log deve mostrar `FreeRun.SkyParkourSliding=read/1` e uma linha `MISL handoff` ao começar. Ao terminar, deve surgir a linha de retoma. Vaults, ledge grabs e rolls ainda não têm handoff nesta fase.
 - A DLL nova não instala nem altera FreeClimb, FreeRun ou SoftTarget.
 
 Resultado esperado
-- O log Documents\My Games\Skyrim\SKSE\MISLMotionLE.log regista quantos clips de chão foram decodificados e se o esqueleto do jogador foi ligado.
+- O log Documents\My Games\Skyrim\SKSE\MISLMotionLE.log regista os clips decodificados, os nós de bacia/coluna/pernas, o estado selecionado e a contagem de poses aplicadas/sobrescritas.
+- 82/99 ossos ligados é o valor esperado: 17 posições são reservadas ao motor do jogo. Confirma no log que COM, Pelvis, Spine, coxas, gémeos e pés têm entradas e nós.
 - Com tudo carregado, a pose deve variar com a direção e com andar/correr, e usar início/paragem quando esses clips existem no recurso.
 - Esta é uma primeira reprodução de chão; ainda não há pivots dedicados, mudanças de marcha originais ou seleção por trajetória.
 - A DLL não deve fazer raycasts nem leituras de ambiente.

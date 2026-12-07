@@ -6,6 +6,8 @@
 #include "MislReader.h"
 #include "SceneHooks.h"
 #include "Engine.h"
+#include "Log.h"
+#include "skse/SafeWrite.h"
 #include "external/nlohmann/json.hpp"
 
 #include <windows.h>
@@ -46,10 +48,63 @@ namespace
 	typedef int (__cdecl * FreeClimbStateFn)();
 	typedef int (__cdecl * SoftTargetHandoffFn)(float *, float *);
 	volatile LONG g_interopState = 0; // 0 = not checked, 1 = resolving, 2 = resolved
+	BSFixedString g_freeRunSlideVariable;
+	volatile LONG g_freeRunSlideVariableState = 0;
+	DWORD g_lastMotionDiagnostic = 0;
+	bool g_wasFreeRunSliding = false;
 	FreeClimbStateFn g_freeClimbState = NULL;
 	SoftTargetHandoffFn g_softTargetHandoff = NULL;
 	HMODULE g_freeClimbModule = NULL;
 	HMODULE g_softTargetModule = NULL;
+	const char * PhaseName(PlayerPhase phase)
+	{
+		switch(phase)
+		{
+			case kPhaseStart: return "start";
+			case kPhaseLoop: return "loop";
+			case kPhaseStop: return "stop";
+			default: return "idle";
+		}
+	}
+
+	bool FreeRunSlideState(Actor * player, bool * variableFound)
+	{
+		// Avoid querying an animation-graph variable when FreeRun is not loaded.
+		if(!GetModuleHandleA("FreerunLE.dll"))
+		{
+			if(variableFound) *variableFound = false;
+			return false;
+		}
+		LONG state = InterlockedCompareExchange(&g_freeRunSlideVariableState, 0, 0);
+		if(state == 0 && InterlockedCompareExchange(&g_freeRunSlideVariableState, 1, 0) == 0)
+		{
+			CALL_MEMBER_FN(&g_freeRunSlideVariable, Set)("SkyParkourSliding");
+			InterlockedExchange(&g_freeRunSlideVariableState, 2);
+		}
+		else
+		{
+			while(InterlockedCompareExchange(&g_freeRunSlideVariableState, 0, 0) == 1) Sleep(0);
+		}
+
+		bool sliding = false;
+		const bool found = player && InterlockedCompareExchange(&g_freeRunSlideVariableState, 0, 0) == 2 &&
+			Engine::GetGraphVariableBool((TESObjectREFR *)player, g_freeRunSlideVariable, sliding);
+		if(variableFound) *variableFound = found;
+		return found && sliding;
+	}
+
+	void LogMotionDiagnostic(UInt32 flags, bool eligible, bool graphVariableFound, bool sliding)
+	{
+		const DWORD now = GetTickCount();
+		if(now - g_lastMotionDiagnostic < 1000) return;
+		g_lastMotionDiagnostic = now;
+		const char * clip = "-";
+		if(g_activeGait >= 0 && g_activeGait < kGaits && g_activeKind >= 0 && g_activeKind < kKinds && g_activeDir >= 0 && g_activeDir < kDirs)
+			clip = g_clips[g_activeGait][g_activeKind][g_activeDir].id.c_str();
+		_MESSAGE("MISL state: flags=%08X eligible=%d FreeRun.SkyParkourSliding=%s/%d phase=%s gait=%d dir=%d clip=%s poseRequested=%d",
+			flags, eligible ? 1 : 0, graphVariableFound ? "read" : "unavailable", sliding ? 1 : 0,
+			PhaseName(g_phase), g_activeGait, g_activeDir, clip, SceneHooksPoseRequested() ? 1 : 0);
+	}
 
 	void ResolveInterop()
 	{
@@ -364,16 +419,35 @@ void MislMotionTick()
 	if(!InterlockedCompareExchange(&g_ready, 0, 0)) return;
 	Actor * player = Engine::Player();
 	const UInt32 flags = player ? Engine::ActorFlags1(player) : 0;
-	if(!Eligible(player, flags))
+	bool slideVariableFound = false;
+	const bool freeRunSliding = FreeRunSlideState(player, &slideVariableFound);
+	const bool eligible = Eligible(player, flags);
+	if(freeRunSliding)
+	{
+		if(!g_wasFreeRunSliding) _MESSAGE("MISL handoff: FreeRun SkyParkourSliding is active; releasing MISL pose to the animation graph");
+		g_wasFreeRunSliding = true;
+		SceneHooksSetPose(false, NULL, 0, 0.0f);
+		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1;
+		LogMotionDiagnostic(flags, eligible, slideVariableFound, true);
+		return;
+	}
+	if(g_wasFreeRunSliding)
+	{
+		_MESSAGE("MISL handoff: FreeRun slide ended; ground locomotion may resume");
+		g_wasFreeRunSliding = false;
+	}
+	if(!eligible)
 	{
 		if(g_phase != kPhaseIdle) SceneHooksSetPose(false, NULL, 0, 0.0f);
 		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1;
+		LogMotionDiagnostic(flags, false, slideVariableFound, false);
 		return;
 	}
 	if(YieldToOtherMovement(flags))
 	{
 		if(g_phase != kPhaseIdle) SceneHooksSetPose(false, NULL, 0, 0.0f);
 		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1;
+		LogMotionDiagnostic(flags, true, slideVariableFound, false);
 		return;
 	}
 	const int direction = GetDirection(flags);
@@ -393,6 +467,7 @@ void MislMotionTick()
 			if(Sample(stop, g_phaseStart, g_pose)) SceneHooksSetPose(true, g_pose, g_poseKey, 0.18f);
 			else { SceneHooksSetPose(false, NULL, 0, 0.18f); g_phase = kPhaseIdle; g_activeKind = -1; }
 		}
+		LogMotionDiagnostic(flags, true, slideVariableFound, false);
 		return;
 	}
 	if(g_phase == kPhaseStop)
@@ -412,10 +487,11 @@ void MislMotionTick()
 	if(g_phase == kPhaseStart)
 	{
 		MotionClip & start = g_clips[g_activeGait][kStart][g_activeDir];
-		if(Sample(start, g_phaseStart, g_pose)) { SceneHooksSetPose(true, g_pose, g_poseKey, 0.18f); return; }
+		if(Sample(start, g_phaseStart, g_pose)) { SceneHooksSetPose(true, g_pose, g_poseKey, 0.18f); LogMotionDiagnostic(flags, true, slideVariableFound, false); return; }
 		g_phase = kPhaseLoop; g_activeKind = kLoop; g_phaseStart = now; ++g_poseKey;
 	}
 	MotionClip & loop = g_clips[g_activeGait][kLoop][g_activeDir];
 	if(Sample(loop, g_phaseStart, g_pose)) SceneHooksSetPose(true, g_pose, g_poseKey, 0.18f);
 	else SceneHooksSetPose(false, NULL, 0, 0.18f);
+	LogMotionDiagnostic(flags, true, slideVariableFound, false);
 }
