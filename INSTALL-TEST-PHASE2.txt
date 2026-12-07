@@ -1,0 +1,33 @@
+MISLMotion LE — Fase 2: locomoção no chão
+
+Requisitos
+- Skyrim Legendary Edition 1.9.32.0 e SKSE 1.7.3.
+- MISLMotionLE-Phase2-LE.zip e o pacote de recurso separado que instala Data\SKSE\Plugins\MISMotionMatching.misl.
+- Usa um perfil de teste separado no Mod Organizer 2.
+
+Instalação
+1. Instala este ZIP pelo MO2 como mod separado.
+2. Ativa o recurso MISL à parte; o ficheiro deve ficar em Data\SKSE\Plugins\MISMotionMatching.misl.
+3. Inicia pelo SKSE e carrega um save onde o personagem já esteja no mundo.
+
+Primeiro teste recomendado
+1. Testa primeiro sem outros mods de movimento/parkour. Depois confirma que a pose não fica presa: pára, muda de célula e carrega o save outra vez.
+2. Testa andar e correr nas 8 direções; alterna parado → movimento → parado; muda de direção enquanto te moves.
+3. Testa stealth, natação, arma desembainhada, combate, sentado e saltos. O MISLMotionLE deve ceder e deixar o comportamento normal do Skyrim nessas condições.
+4. Salto e vault continuam sem clips MISL nesta fase.
+
+FreeClimb / FreeRun
+- FreeClimb: para usar os dois juntos, acrescenta a exportação opcional FreeClimbLE_GetTraversalState ao teu projeto FreeClimb e recompila-o. Sem essa exportação, o MISLMotionLE cede sempre enquanto o DLL FreeClimb estiver carregado, por segurança.
+- FreeRun: a fronteira opcional com o SoftTarget/RaySense está descrita em COMPATIBILITY-HANDOFFS.md. Sem a exportação SoftTargetLE_GetParkourHandoff, não há cedência baseada em distância; testa inicialmente com FreeRun desligado.
+- A DLL nova não instala nem altera FreeClimb, FreeRun ou SoftTarget.
+
+Resultado esperado
+- O log Documents\My Games\Skyrim\SKSE\MISLMotionLE.log regista quantos clips de chão foram decodificados e se o esqueleto do jogador foi ligado.
+- Com tudo carregado, a pose deve variar com a direção e com andar/correr, e usar início/paragem quando esses clips existem no recurso.
+- Esta é uma primeira reprodução de chão; ainda não há pivots dedicados, mudanças de marcha originais ou seleção por trajetória.
+- A DLL não deve fazer raycasts nem leituras de ambiente.
+
+Se não aparecer animação
+- Confirma runtime 1.9.32.0, SKSE 1.7.3 e caminho do `.misl`.
+- Envia as linhas `MISL ground` e `MISLMotionLE` do log.
+- Se FreeClimb estiver instalado, confirma que recompilaste com a exportação opcional; sem ela, a cedência de segurança desliga a locomoção MISL.

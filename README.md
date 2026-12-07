@@ -1,14 +1,14 @@
 # MISLMotion LE
 
-New, standalone SKSE plugin for Skyrim Legendary Edition (1.9.32.0 / SKSE 1.7.3). The plugin reads `MISMotionMatching.misl` directly. It does not load or call the MISLocomotion SE DLL, and it has no runtime dependency on FreeClimb LE. FreeClimb LE is a technical reference for LE skeleton and Havok access only.
+New, standalone SKSE plugin for Skyrim Legendary Edition (1.9.32.0 / SKSE 1.7.3). The plugin reads `MISMotionMatching.misl` directly. It does not load or call the MISLocomotion SE DLL. FreeClimb LE supplied the separately licensed skeleton-pose hook code and LE layout reference; the plugin has no required FreeClimb runtime dependency.
 
-## Current phase: direct catalog reader
+## Current phase: ground locomotion prototype
 
 When SKSE sends `DataLoaded`, the plugin starts a background read-only inspection of:
 
 `Data\SKSE\Plugins\MISMotionMatching.misl`
 
-It validates the MISL v1 header and section ranges, reads only the `META` catalog, and logs the clip count plus `FLAG` sample count and `FEAT` section size. It does not load the large pose/feature arrays, alter the player skeleton, or change movement. The `.misl` file is deliberately not included in this repository; install the user's separate MISL resource package in the test profile.
+It reads the MISL v1 container and loads only neutral walk/run start, loop and stop clips for eight directions. It decodes AUXQ/OUTQ/OUTT to the LE 99-bone pose and applies the selected pose to the player skeleton. It does not load FEAT, jumps, vaults or environmental data. The `.misl` file is not included in this repository; install the separate MISL resource in the test profile.
 
 Log:
 
@@ -16,20 +16,21 @@ Log:
 
 ## Build in GitHub Actions
 
-1. Keep this repository private while permission for the animation resource is pending.
+1. Keep this repository private for the experimental backport. The author replied “Of course” to the request to try; confirm release/redistribution separately before publishing animation-derived files.
 2. Upload these source files to a new repository.
 3. Open **Actions** → **Build MISLMotion LE (Skyrim LE Win32)** → **Run workflow**.
-4. Download the `resultado` artifact and inspect `build.log` if the build fails.
-5. In a separate Skyrim LE test profile, install `MISLMotionLE.dll` under `Data\SKSE\Plugins\` and the MISL resource at the path above.
+4. Download the `MISLMotionLE-Phase2-LE` artifact. It contains `MISLMotionLE-Phase2-LE.zip` for MO2 plus `build.log` and `info.txt`.
+5. In a separate Skyrim LE test profile, install the ZIP through MO2 and enable the separate MISL resource at the path above.
 
 The workflow fetches the SKSE 1.7.3 source and builds the DLL as Win32. The animation database stays outside GitHub.
 
-## Planned stages
+## Current limits and next stages
 
-1. Confirm direct MISL catalog and section parsing in the LE process.
-2. Decode the `FEAT` channel layout and match metadata entry ranges/successors.
-3. Implement ground locomotion transitions: idle/start/loop/turn/brake/stop and gait changes.
-4. Add jump start/fall/landing sequences and speed/trajectory matching.
-5. Add LE environment reads for hurdle/vault decisions.
+1. Validate direct ground playback in game: starts, directional walk/run loops and stops.
+2. Add dedicated pivots, gait transitions and speed/trajectory selection after the first visual test.
+3. Only after validating the ground phase, consider jump/fall/landing.
+4. Consider LE environment reads for hurdle/vault only in a later, separately profiled phase.
 
 Each later stage should be measured against in-game transitions before adding more behavior. The original MISL runtime algorithm is not included as source in the resource file, so matching must be reconstructed from the available catalog/features and observed behavior.
+
+See [GROUND-LOCOMOTION-PHASE2.md](GROUND-LOCOMOTION-PHASE2.md) for scope and the in-game test list, and [COMPATIBILITY-HANDOFFS.md](COMPATIBILITY-HANDOFFS.md) for the optional FreeClimb/SoftTarget handoff APIs. This is a first ground-playback prototype; it does not reproduce the complete SE motion-matching runtime.
