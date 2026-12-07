@@ -108,6 +108,7 @@ namespace
 	volatile LONG		g_passOverwritten[kKinds];
 	volatile LONG		g_framesPosed = 0;
 	DWORD				g_lastStatLog = 0;
+	DWORD				g_lastPassDiag = 0;
 
 	bool ReadableMem(unsigned address, unsigned size)
 	{
@@ -231,6 +232,20 @@ namespace
 	{
 		for(int i = 0; i < 99 * 10; ++i) if(!(p[i] == p[i]) || p[i] > 1e6f || p[i] < -1e6f) return false;
 		return true;
+	}
+
+	void LogPassDiagnostic(const char * result, int kind, unsigned flat, unsigned entries, unsigned count)
+	{
+		const DWORD now = GetTickCount();
+		if(now - g_lastPassDiag < 1000) return;
+		g_lastPassDiag = now;
+		const bool requested = InterlockedCompareExchange(&g_reqActive, 0, 0) != 0;
+		const int finite = requested ? (FinitePose(g_reqPose) ? 1 : 0) : -1;
+		const char * kindName = (kind >= 0 && kind < kKinds) ? kKindName[kind] : "unknown";
+		_MESSAGE("pose pass: %s mode=%d kind=%s flat=%08X request=%d finite=%d frame=%d rest=%d fault=%d entries=%08X count=%u",
+			result, g_poseMode, kindName, flat, requested ? 1 : 0, finite,
+			InterlockedCompareExchange(&g_frameActive, 0, 0), InterlockedCompareExchange(&g_restReady, 0, 0),
+			InterlockedCompareExchange(&g_fault, 0, 0), entries, count);
 	}
 
 	// Mistura duas poses de 99 ossos (rotacao: slerp; translacao e escala: linear).
@@ -490,18 +505,19 @@ namespace
 			if(g_tickCb) g_tickCb();			// a logica de jogo decide a pose deste quadro
 			BeginFrame();
 		}
-		if(!g_frameActive) return false;
+		if(!g_frameActive) { if(kind == kDownward) LogPassDiagnostic("no-active-frame", kind, flat, 0, 0); return false; }
 
 		unsigned entries, count;
-		if(!FlatArray(flat, &entries, &count)) return false;
-		if(!BindingStillValid(entries, count)) { InterlockedExchange(&g_fault, 1); return false; }
-		if(InterlockedCompareExchange(&g_inPose, 1, 0) != 0) return false;
+		if(!FlatArray(flat, &entries, &count)) { LogPassDiagnostic("flat-array-invalid", kind, flat, 0, 0); return false; }
+		if(!BindingStillValid(entries, count)) { InterlockedExchange(&g_fault, 1); LogPassDiagnostic("bone-binding-mismatch", kind, flat, entries, count); return false; }
+		if(InterlockedCompareExchange(&g_inPose, 1, 0) != 0) { LogPassDiagnostic("pose-writer-busy", kind, flat, entries, count); return false; }
 
-		ApplyLocals(entries);
+		const unsigned wrote = ApplyLocals(entries);
 		InterlockedExchange(&g_inPose, 0);
 		InterlockedIncrement(&g_passApplied[kind]);
 		if(kind == kDownward) InterlockedIncrement(&g_framesPosed);
 		*entriesOut = entries;
+		if(kind == kDownward && wrote == 0) LogPassDiagnostic("applied-zero-bones", kind, flat, entries, count);
 		return true;
 	}
 
@@ -565,10 +581,10 @@ namespace
 
 	void LegacyPostPass(unsigned flat)
 	{
-		if(!g_frameActive) return;
+		if(!g_frameActive) { LogPassDiagnostic("legacy-no-active-frame", kDownward, flat, 0, 0); return; }
 		unsigned entries, count;
-		if(!FlatArray(flat, &entries, &count)) return;
-		if(InterlockedCompareExchange(&g_inPose, 1, 0) != 0) return;
+		if(!FlatArray(flat, &entries, &count)) { LogPassDiagnostic("legacy-flat-array-invalid", kDownward, flat, 0, 0); return; }
+		if(InterlockedCompareExchange(&g_inPose, 1, 0) != 0) { LogPassDiagnostic("legacy-pose-writer-busy", kDownward, flat, entries, count); return; }
 		if(ComputeWorlds(flat, entries, count))
 		{
 			for(unsigned i = 0; i < count; ++i)
@@ -579,7 +595,11 @@ namespace
 				if(node && ReadableMem(node + 0x54, 0x34)) WriteWorld(node, 0x54, 0x78, 0x84, g_world[i]);
 			}
 			InterlockedIncrement(&g_framesPosed);
+			InterlockedIncrement(&g_passApplied[kDownward]);
+			LogPassDiagnostic("legacy-applied", kDownward, flat, entries, count);
+			LogStats(flat);
 		}
+		else LogPassDiagnostic("legacy-hierarchy-rejected", kDownward, flat, entries, count);
 		InterlockedExchange(&g_inPose, 0);
 	}
 
@@ -862,6 +882,11 @@ bool SceneHooksIsPlaying()
 bool SceneHooksPoseRequested()
 {
 	return g_reqActive != 0;
+}
+
+int SceneHooksPoseMode()
+{
+	return g_poseMode;
 }
 
 bool SceneHooksPoseFaulted()

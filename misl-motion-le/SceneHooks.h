@@ -33,6 +33,7 @@ void SceneHooksSetPose(bool active, const float * pose990, int key, float blendS
 
 bool SceneHooksIsPlaying();			// ha uma pose a ser aplicada (incluindo o desvanecimento)
 bool SceneHooksPoseRequested();		// a logica de movimento pediu uma pose para este quadro
+int SceneHooksPoseMode();			// modo efetivo de aplicação (1=locals antes, 0=world depois)
 bool SceneHooksPoseFaulted();		// o esqueleto mudou por baixo de nos: o jogo deve largar a parede (le e limpa)
 
 // Direcao para onde o corpo do jogador olha (plana, unitaria), lida da rotacao do no raiz.

@@ -103,9 +103,9 @@ namespace
 		const char * clip = "-";
 		if(g_activeGait >= 0 && g_activeGait < kGaits && g_activeKind >= 0 && g_activeKind < kKinds && g_activeDir >= 0 && g_activeDir < kDirs)
 			clip = g_clips[g_activeGait][g_activeKind][g_activeDir].id.c_str();
-		_MESSAGE("MISL state: flags=%08X eligible=%d FreeRun.SkyParkourSliding=%s/%d handoff=%s phase=%s gait=%d dir=%d clip=%s poseRequested=%d",
+		_MESSAGE("MISL state: flags=%08X eligible=%d FreeRun.SkyParkourSliding=%s/%d handoff=%s phase=%s gait=%d dir=%d clip=%s poseRequested=%d sceneMode=%d",
 			flags, eligible ? 1 : 0, graphVariableFound ? "read" : "unavailable", sliding ? 1 : 0,
-			handoff, PhaseName(g_phase), g_activeGait, g_activeDir, clip, SceneHooksPoseRequested() ? 1 : 0);
+			handoff, PhaseName(g_phase), g_activeGait, g_activeDir, clip, SceneHooksPoseRequested() ? 1 : 0, SceneHooksPoseMode());
 	}
 
 	void LogInteropYield(bool yielding, const char * reason)

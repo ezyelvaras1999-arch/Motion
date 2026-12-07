@@ -12,9 +12,10 @@ Instalação
 
 Primeiro teste recomendado
 1. Usa um save já livre no mundo. Para isolar a primeira validação, desativa temporariamente FreeClimb, FreeRun, SoftTarget/RaySense e COEUS/TDM; deixa ativos apenas MISLMotionLE e o recurso MISL. Não precisas começar um jogo novo nem testar a introdução algemada.
-2. Testa andar e correr nas 8 direções; alterna parado → movimento → parado; muda de direção enquanto te moves.
-3. Testa stealth, natação, arma desembainhada, combate, sentado e saltos. O MISLMotionLE deve ceder e deixar o comportamento normal do Skyrim nessas condições.
-4. Salto e vault continuam sem clips MISL nesta fase.
+2. Mantém instalado o XP32MSE/XPMSE feito para Skyrim LE; não substituas por ficheiros de esqueleto da edição SE. A árvore extensa é parte da configuração que queremos validar.
+3. Testa andar e correr nas 8 direções; alterna parado → movimento → parado; muda de direção enquanto te moves.
+4. Testa stealth, natação, arma desembainhada, combate, sentado e saltos. O MISLMotionLE deve ceder e deixar o comportamento normal do Skyrim nessas condições.
+5. Salto e vault continuam sem clips MISL nesta fase.
 
 FreeClimb / FreeRun
 - FreeClimb: para usar os dois juntos durante escalada, acrescenta a exportação opcional FreeClimbLE_GetTraversalState ao teu projeto FreeClimb e recompila-o. Sem essa exportação, o MISLMotionLE mantém a locomoção no chão ativa; desativa o FreeClimb para o teste isolado desta fase.
@@ -23,6 +24,7 @@ FreeClimb / FreeRun
 
 Resultado esperado
 - O log Documents\My Games\Skyrim\SKSE\MISLMotionLE.log regista os clips decodificados, os nós de bacia/coluna/pernas, o estado selecionado e a contagem de poses aplicadas/sobrescritas. Ao andar/correr, espera `phase=start` ou `phase=loop`, um clip diferente de `-`, `poseRequested=1` e linhas `pose:` com passagens aplicadas.
+- Se ainda não houver pose visível, procura `pose pass:`. `no-active-frame`, `flat-array-invalid`, `bone-binding-mismatch`, `pose-writer-busy` ou `finite=0` identifica a etapa que recusou a pose. `mode=0` e `mode=1` indicam os dois caminhos de aplicação.
 - Se aparecer `handoff=FreeClimb-active` ou `handoff=SoftTarget-near-obstacle`, o log diz quem está a suspender o MISL. Desativa esse mod durante o teste isolado.
 - 82/99 ossos ligados é o valor esperado: 17 posições são reservadas ao motor do jogo. Confirma no log que COM, Pelvis, Spine, coxas, gémeos e pés têm entradas e nós.
 - Com tudo carregado, a pose deve variar com a direção e com andar/correr, e usar início/paragem quando esses clips existem no recurso.
