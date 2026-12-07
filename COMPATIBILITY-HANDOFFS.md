@@ -17,7 +17,7 @@ extern "C" __declspec(dllexport) int FreeClimbLE_GetTraversalState()
 }
 ```
 
-Acrescenta `FreeClimbLE_GetTraversalState` ao `freeclimb-le/exports.def`. Zero significa que FreeClimb está idle; qualquer outro valor significa que controla a travessia e a pose.
+Acrescenta `FreeClimbLE_GetTraversalState` ao `freeclimb-le/exports.def`. Zero significa que FreeClimb está idle; qualquer outro valor significa que controla a travessia e a pose. Sem essa API, o MISLMotionLE regista o aviso mas mantém a locomoção no chão ativa. Para testar escalada em conjunto, recompila o FreeClimb com a exportação; para testar apenas o MISLMotionLE, desativa temporariamente o FreeClimb.
 
 ## SoftTarget LE / RaySense
 

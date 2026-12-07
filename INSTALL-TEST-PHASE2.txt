@@ -11,18 +11,19 @@ Instalação
 3. Inicia pelo SKSE e carrega um save onde o personagem já esteja no mundo.
 
 Primeiro teste recomendado
-1. Testa primeiro sem outros mods de movimento/parkour. Depois confirma que a pose não fica presa: pára, muda de célula e carrega o save outra vez.
+1. Usa um save já livre no mundo. Para isolar a primeira validação, desativa temporariamente FreeClimb, FreeRun, SoftTarget/RaySense e COEUS/TDM; deixa ativos apenas MISLMotionLE e o recurso MISL. Não precisas começar um jogo novo nem testar a introdução algemada.
 2. Testa andar e correr nas 8 direções; alterna parado → movimento → parado; muda de direção enquanto te moves.
 3. Testa stealth, natação, arma desembainhada, combate, sentado e saltos. O MISLMotionLE deve ceder e deixar o comportamento normal do Skyrim nessas condições.
 4. Salto e vault continuam sem clips MISL nesta fase.
 
 FreeClimb / FreeRun
-- FreeClimb: para usar os dois juntos, acrescenta a exportação opcional FreeClimbLE_GetTraversalState ao teu projeto FreeClimb e recompila-o. Sem essa exportação, o MISLMotionLE cede sempre enquanto o DLL FreeClimb estiver carregado, por segurança.
+- FreeClimb: para usar os dois juntos durante escalada, acrescenta a exportação opcional FreeClimbLE_GetTraversalState ao teu projeto FreeClimb e recompila-o. Sem essa exportação, o MISLMotionLE mantém a locomoção no chão ativa; desativa o FreeClimb para o teste isolado desta fase.
 - FreeRun: testa primeiro a locomoção sem slide; depois inicia e termina vários slides. Durante cada slide, o log deve mostrar `FreeRun.SkyParkourSliding=read/1` e uma linha `MISL handoff` ao começar. Ao terminar, deve surgir a linha de retoma. Vaults, ledge grabs e rolls ainda não têm handoff nesta fase.
 - A DLL nova não instala nem altera FreeClimb, FreeRun ou SoftTarget.
 
 Resultado esperado
-- O log Documents\My Games\Skyrim\SKSE\MISLMotionLE.log regista os clips decodificados, os nós de bacia/coluna/pernas, o estado selecionado e a contagem de poses aplicadas/sobrescritas.
+- O log Documents\My Games\Skyrim\SKSE\MISLMotionLE.log regista os clips decodificados, os nós de bacia/coluna/pernas, o estado selecionado e a contagem de poses aplicadas/sobrescritas. Ao andar/correr, espera `phase=start` ou `phase=loop`, um clip diferente de `-`, `poseRequested=1` e linhas `pose:` com passagens aplicadas.
+- Se aparecer `handoff=FreeClimb-active` ou `handoff=SoftTarget-near-obstacle`, o log diz quem está a suspender o MISL. Desativa esse mod durante o teste isolado.
 - 82/99 ossos ligados é o valor esperado: 17 posições são reservadas ao motor do jogo. Confirma no log que COM, Pelvis, Spine, coxas, gémeos e pés têm entradas e nós.
 - Com tudo carregado, a pose deve variar com a direção e com andar/correr, e usar início/paragem quando esses clips existem no recurso.
 - Esta é uma primeira reprodução de chão; ainda não há pivots dedicados, mudanças de marcha originais ou seleção por trajetória.

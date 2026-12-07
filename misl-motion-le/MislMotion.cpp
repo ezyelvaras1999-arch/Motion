@@ -52,6 +52,8 @@ namespace
 	volatile LONG g_freeRunSlideVariableState = 0;
 	DWORD g_lastMotionDiagnostic = 0;
 	bool g_wasFreeRunSliding = false;
+	bool g_wasInteropYielding = false;
+	const char * g_lastInteropYieldReason = NULL;
 	FreeClimbStateFn g_freeClimbState = NULL;
 	SoftTargetHandoffFn g_softTargetHandoff = NULL;
 	HMODULE g_freeClimbModule = NULL;
@@ -93,7 +95,7 @@ namespace
 		return found && sliding;
 	}
 
-	void LogMotionDiagnostic(UInt32 flags, bool eligible, bool graphVariableFound, bool sliding)
+	void LogMotionDiagnostic(UInt32 flags, bool eligible, bool graphVariableFound, bool sliding, const char * handoff = "none")
 	{
 		const DWORD now = GetTickCount();
 		if(now - g_lastMotionDiagnostic < 1000) return;
@@ -101,9 +103,26 @@ namespace
 		const char * clip = "-";
 		if(g_activeGait >= 0 && g_activeGait < kGaits && g_activeKind >= 0 && g_activeKind < kKinds && g_activeDir >= 0 && g_activeDir < kDirs)
 			clip = g_clips[g_activeGait][g_activeKind][g_activeDir].id.c_str();
-		_MESSAGE("MISL state: flags=%08X eligible=%d FreeRun.SkyParkourSliding=%s/%d phase=%s gait=%d dir=%d clip=%s poseRequested=%d",
+		_MESSAGE("MISL state: flags=%08X eligible=%d FreeRun.SkyParkourSliding=%s/%d handoff=%s phase=%s gait=%d dir=%d clip=%s poseRequested=%d",
 			flags, eligible ? 1 : 0, graphVariableFound ? "read" : "unavailable", sliding ? 1 : 0,
-			PhaseName(g_phase), g_activeGait, g_activeDir, clip, SceneHooksPoseRequested() ? 1 : 0);
+			handoff, PhaseName(g_phase), g_activeGait, g_activeDir, clip, SceneHooksPoseRequested() ? 1 : 0);
+	}
+
+	void LogInteropYield(bool yielding, const char * reason)
+	{
+		if(yielding)
+		{
+			if(!g_wasInteropYielding || !g_lastInteropYieldReason || strcmp(g_lastInteropYieldReason, reason) != 0)
+				_MESSAGE("MISL handoff: yielding ground pose to %s", reason);
+			g_wasInteropYielding = true;
+			g_lastInteropYieldReason = reason;
+		}
+		else if(g_wasInteropYielding)
+		{
+			_MESSAGE("MISL handoff: %s ended; ground locomotion resumed", g_lastInteropYieldReason ? g_lastInteropYieldReason : "other movement");
+			g_wasInteropYielding = false;
+			g_lastInteropYieldReason = NULL;
+		}
 	}
 
 	void ResolveInterop()
@@ -112,10 +131,13 @@ namespace
 		if(g_freeClimbModule) g_freeClimbState = (FreeClimbStateFn)GetProcAddress(g_freeClimbModule, "FreeClimbLE_GetTraversalState");
 		g_softTargetModule = GetModuleHandleA("SoftTargetLE.dll");
 		if(g_softTargetModule) g_softTargetHandoff = (SoftTargetHandoffFn)GetProcAddress(g_softTargetModule, "SoftTargetLE_GetParkourHandoff");
+		if(g_freeClimbModule) _MESSAGE("interop: FreeClimbLE detected; traversal-state API %s", g_freeClimbState ? "available" : "missing; ground locomotion will remain enabled");
+		if(g_softTargetModule) _MESSAGE("interop: SoftTargetLE detected; parkour-handoff API %s", g_softTargetHandoff ? "available" : "missing; no handoff will be used");
 	}
 
-	bool YieldToOtherMovement(UInt32 flags)
+	bool YieldToOtherMovement(UInt32 flags, const char ** reason)
 	{
+		if(reason) *reason = "none";
 		if(InterlockedCompareExchange(&g_interopState, 1, 0) == 0)
 		{
 			ResolveInterop();
@@ -124,15 +146,24 @@ namespace
 		else while(InterlockedCompareExchange(&g_interopState, 0, 0) == 1) Sleep(0);
 		if(g_freeClimbModule)
 		{
-			// Fail closed if FreeClimb is present but lacks the optional state API.
-			if(!g_freeClimbState || g_freeClimbState() != 0) return true;
+			// A missing optional API must not disable ground locomotion altogether.
+			// Disable FreeClimb for the isolated playback test if the API is absent.
+			if(g_freeClimbState && g_freeClimbState() != 0)
+			{
+				if(reason) *reason = "FreeClimb-active";
+				return true;
+			}
 		}
 		const bool forward = (flags & Engine::kFlag1_MovingForward) != 0 && (flags & Engine::kFlag1_MovingBack) == 0;
 		const bool movingFast = (flags & (Engine::kFlag1_Running | Engine::kFlag1_Sprinting)) != 0;
 		if(forward && movingFast && g_softTargetHandoff)
 		{
 			float distance = -1.0f, threshold = 0.0f;
-			if(g_softTargetHandoff(&distance, &threshold) == 1) return true;
+			if(g_softTargetHandoff(&distance, &threshold) == 1)
+			{
+				if(reason) *reason = "SoftTarget-near-obstacle";
+				return true;
+			}
 		}
 		return false;
 	}
@@ -424,11 +455,12 @@ void MislMotionTick()
 	const bool eligible = Eligible(player, flags);
 	if(freeRunSliding)
 	{
+		LogInteropYield(false, NULL);
 		if(!g_wasFreeRunSliding) _MESSAGE("MISL handoff: FreeRun SkyParkourSliding is active; releasing MISL pose to the animation graph");
 		g_wasFreeRunSliding = true;
 		SceneHooksSetPose(false, NULL, 0, 0.0f);
 		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1;
-		LogMotionDiagnostic(flags, eligible, slideVariableFound, true);
+		LogMotionDiagnostic(flags, eligible, slideVariableFound, true, "FreeRun-slide");
 		return;
 	}
 	if(g_wasFreeRunSliding)
@@ -438,18 +470,22 @@ void MislMotionTick()
 	}
 	if(!eligible)
 	{
+		LogInteropYield(false, NULL);
 		if(g_phase != kPhaseIdle) SceneHooksSetPose(false, NULL, 0, 0.0f);
 		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1;
 		LogMotionDiagnostic(flags, false, slideVariableFound, false);
 		return;
 	}
-	if(YieldToOtherMovement(flags))
+	const char * handoffReason = "none";
+	if(YieldToOtherMovement(flags, &handoffReason))
 	{
+		LogInteropYield(true, handoffReason);
 		if(g_phase != kPhaseIdle) SceneHooksSetPose(false, NULL, 0, 0.0f);
 		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1;
-		LogMotionDiagnostic(flags, true, slideVariableFound, false);
+		LogMotionDiagnostic(flags, true, slideVariableFound, false, handoffReason);
 		return;
 	}
+	LogInteropYield(false, NULL);
 	const int direction = GetDirection(flags);
 	const int gait = (flags & Engine::kFlag1_Walking) ? 0 : 1; // sprint currently shares the run family.
 	const DWORD now = GetTickCount();
