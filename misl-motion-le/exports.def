@@ -1,0 +1,4 @@
+LIBRARY "MISLMotionLE"
+EXPORTS
+SKSEPlugin_Query
+SKSEPlugin_Load
