@@ -24,7 +24,7 @@ FreeClimb / FreeRun
 
 Resultado esperado
 - O log Documents\My Games\Skyrim\SKSE\MISLMotionLE.log regista os clips decodificados, os nós de bacia/coluna/pernas, o estado selecionado e a contagem de poses aplicadas/sobrescritas. Ao andar/correr, espera `phase=start` ou `phase=loop`, um clip diferente de `-`, `poseRequested=1` e linhas `pose:` com passagens aplicadas.
-- Se ainda não houver pose visível, procura `pose pass:`. `no-active-frame`, `flat-array-invalid`, `bone-binding-mismatch`, `pose-writer-busy` ou `finite=0` identifica a etapa que recusou a pose. `mode=0` e `mode=1` indicam os dois caminhos de aplicação.
+- Se ainda não houver pose visível, procura `pose engine: live flattened skeleton refreshed by bone name`, `pose pass:` e `pose:`. `bone-rebind-failed` indica que os nomes/entradas do esqueleto atual não puderam ser ligados; os outros motivos de recusa aparecem em `pose pass:`. `mode=0` e `mode=1` indicam os dois caminhos de aplicação.
 - Se aparecer `handoff=FreeClimb-active` ou `handoff=SoftTarget-near-obstacle`, o log diz quem está a suspender o MISL. Desativa esse mod durante o teste isolado.
 - 82/99 ossos ligados é o valor esperado: 17 posições são reservadas ao motor do jogo. Confirma no log que COM, Pelvis, Spine, coxas, gémeos e pés têm entradas e nós.
 - Com tudo carregado, a pose deve variar com a direção e com andar/correr, e usar início/paragem quando esses clips existem no recurso.
@@ -34,4 +34,4 @@ Resultado esperado
 Se não aparecer animação
 - Confirma runtime 1.9.32.0, SKSE 1.7.3 e caminho do `.misl`.
 - Envia as linhas `MISL ground` e `MISLMotionLE` do log.
-- Se FreeClimb estiver instalado, confirma que recompilaste com a exportação opcional; sem ela, a cedência de segurança desliga a locomoção MISL.
+- Se FreeClimb estiver instalado durante escalada, recompila-o com a exportação opcional de estado para permitir a cedência seletiva da pose.

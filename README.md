@@ -12,7 +12,7 @@ It reads the MISL v1 container and loads only neutral walk/run start, loop and s
 
 When FreeRun LE is installed, the plugin reads the graph variable `SkyParkourSliding` and releases its pose while FreeRun controls a slide. The log also reports the player skeleton's core pelvis/spine/leg entry and scene-node bindings. **82/99 bound bones is the expected maximum for this rig**: 17 engine-owned entries are deliberately excluded.
 
-The current test log shows a 642-entry flattened skeleton and successful name matches for the core bones. That is an extended rig, so XP32MSE/XPMSE stays in the compatibility investigation. The plugin maps the core bones by name rather than assuming fixed entry numbers. A successful map still does not prove the update pass accepted the pose; `pose pass:` now reports why a requested pose was accepted or rejected.
+The current test log shows a 642-entry flattened skeleton and successful name matches for the core bones. The update pass then found that the scene-node pointers had changed since the initial binding and rejected the pose. The plugin now refreshes those pointers, or remaps the entries by canonical bone name, during the player update before applying the pose. This supports extended rigs such as XP32MSE/XPMSE without assuming fixed entry numbers. `pose pass:` reports if remapping still fails.
 
 Log:
 

@@ -368,6 +368,62 @@ namespace
 		return true;
 	}
 
+	unsigned MapBonesByName(unsigned entries, unsigned n, int * map);
+
+	bool EntryHasBoneName(unsigned entries, unsigned count, int bone, int entry)
+	{
+		if(entry < 0 || (unsigned)entry >= count) return false;
+		const unsigned chars = *(const unsigned *)(entries + (unsigned)entry * 0x78 + 0x74);
+		if(!chars || !ReadableMem(chars, 48)) return false;
+		const char * expected = fc::canonicalBoneNames[bone].data();
+		const size_t length = fc::canonicalBoneNames[bone].size();
+		return length > 0 && length < 48 && _strnicmp((const char *)chars, expected, length) == 0 && ((const char *)chars)[length] == 0;
+	}
+
+	// XP32/XPMSE and other extended rigs can rebuild the flattened entry nodes
+	// after the initial actor binding. The entry's old node pointer is then stale
+	// even though the canonical bone is still present. Rebind by name while the
+	// player update is paused, and only reject the pose if the names really moved
+	// or one of the required body bones disappeared.
+	bool RefreshBindingForPass(unsigned flat, unsigned entries, unsigned count)
+	{
+		if(!ReadableMem(entries, count * 0x78)) return false;
+		bool namesMatch = true;
+		for(int bone = 0; bone < 99; ++bone)
+			if(g_boneEntry[bone] >= 0 && !EntryHasBoneName(entries, count, bone, g_boneEntry[bone])) { namesMatch = false; break; }
+
+		unsigned rebound = 0;
+		if(!namesMatch)
+		{
+			int map[99];
+			rebound = MapBonesByName(entries, count, map);
+			static const int required[] = { 4, 5, 6, 7, 8, 9, 10, 11, 24, 25, 26 };
+			for(size_t i = 0; i < sizeof(required) / sizeof(required[0]); ++i)
+				if(map[required[i]] < 0) return false;
+			for(int bone = 0; bone < 99; ++bone) { g_boneEntry[bone] = map[bone]; g_writtenValid[bone] = false; }
+		}
+
+		unsigned nodesChanged = 0;
+		for(int bone = 0; bone < 99; ++bone)
+		{
+			const int idx = g_boneEntry[bone];
+			if(idx < 0) { if(g_boneNode[bone]) { g_boneNode[bone] = 0; g_writtenValid[bone] = false; ++nodesChanged; } continue; }
+			if((unsigned)idx >= count || !EntryHasBoneName(entries, count, bone, idx)) return false;
+			const unsigned node = *(const unsigned *)(entries + (unsigned)idx * 0x78 + 0x70);
+			if(node && !ReadableMem(node, 0x58)) return false;
+			if(node != g_boneNode[bone])
+			{
+				g_boneNode[bone] = node;
+				g_writtenValid[bone] = false;
+				++nodesChanged;
+			}
+		}
+		if(rebound || nodesChanged)
+			_MESSAGE("pose engine: live flattened skeleton refreshed by bone name; %u entries remapped, %u scene-node pointers updated (flat %08X)", rebound, nodesChanged, flat);
+		InterlockedExchange(&g_fault, 0);
+		return true;
+	}
+
 	unsigned ApplyLocals(unsigned entries)
 	{
 		unsigned wrote = 0;
@@ -509,8 +565,14 @@ namespace
 
 		unsigned entries, count;
 		if(!FlatArray(flat, &entries, &count)) { LogPassDiagnostic("flat-array-invalid", kind, flat, 0, 0); return false; }
-		if(!BindingStillValid(entries, count)) { InterlockedExchange(&g_fault, 1); LogPassDiagnostic("bone-binding-mismatch", kind, flat, entries, count); return false; }
 		if(InterlockedCompareExchange(&g_inPose, 1, 0) != 0) { LogPassDiagnostic("pose-writer-busy", kind, flat, entries, count); return false; }
+		if(!BindingStillValid(entries, count) && !RefreshBindingForPass((unsigned)flat, entries, count))
+		{
+			InterlockedExchange(&g_fault, 1);
+			InterlockedExchange(&g_inPose, 0);
+			LogPassDiagnostic("bone-rebind-failed", kind, flat, entries, count);
+			return false;
+		}
 
 		const unsigned wrote = ApplyLocals(entries);
 		InterlockedExchange(&g_inPose, 0);
