@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32"><Configuration>Debug</Configuration><Platform>Win32</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32"><Configuration>Release</Configuration><Platform>Win32</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{8A21D2A7-079D-41B2-A9ED-2094DC65A13B}</ProjectGuid>
+    <ProjectName>MISLMotionLE</ProjectName>
+    <RootNamespace>MISLMotionLE</RootNamespace>
+    <Keyword>Win32Proj</Keyword>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType><PlatformToolset>v143</PlatformToolset><CharacterSet>MultiByte</CharacterSet><UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType><PlatformToolset>v143</PlatformToolset><CharacterSet>MultiByte</CharacterSet><UseDebugLibraries>false</UseDebugLibraries><WholeProgramOptimization>true</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings" />
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="PropertySheets"><Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" /></ImportGroup>
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="PropertySheets"><Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" /></ImportGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'"><TargetName>MISLMotionLE</TargetName><LinkIncremental>true</LinkIncremental></PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'"><TargetName>MISLMotionLE</TargetName><LinkIncremental>false</LinkIncremental></PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <ClCompile><WarningLevel>Level3</WarningLevel><Optimization>Disabled</Optimization><AdditionalIncludeDirectories>$(SolutionDir);$(SolutionDir)\..;$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories><PreprocessorDefinitions>_DEBUG;WIN32;_WINDOWS;_USRDLL;RUNTIME;RUNTIME_VERSION=$(SeRuntimeVersion);NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions><BasicRuntimeChecks>EnableFastChecks</BasicRuntimeChecks><RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary><MultiProcessorCompilation>true</MultiProcessorCompilation><LanguageStandard>stdcpp17</LanguageStandard><ForcedIncludeFiles>common/IPrefix.h;%(ForcedIncludeFiles)</ForcedIncludeFiles></ClCompile>
+    <Link><ModuleDefinitionFile>exports.def</ModuleDefinitionFile><AdditionalDependencies>d3d9.lib;gdi32.lib;user32.lib;shell32.lib;%(AdditionalDependencies)</AdditionalDependencies><GenerateDebugInformation>true</GenerateDebugInformation><SubSystem>Windows</SubSystem><TargetMachine>MachineX86</TargetMachine></Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <ClCompile><WarningLevel>Level3</WarningLevel><Optimization>MaxSpeed</Optimization><AdditionalIncludeDirectories>$(SolutionDir);$(SolutionDir)\..;$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories><PreprocessorDefinitions>NDEBUG;WIN32;_WINDOWS;_USRDLL;RUNTIME;RUNTIME_VERSION=$(SeRuntimeVersion);NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions><RuntimeLibrary>MultiThreaded</RuntimeLibrary><FunctionLevelLinking>true</FunctionLevelLinking><IntrinsicFunctions>true</IntrinsicFunctions><LanguageStandard>stdcpp17</LanguageStandard><ForcedIncludeFiles>common/IPrefix.h;%(ForcedIncludeFiles)</ForcedIncludeFiles><DebugInformationFormat>None</DebugInformationFormat><AdditionalOptions>/d1trimfile:$(SdkTrimPrefix)\ %(AdditionalOptions)</AdditionalOptions></ClCompile>
+    <Link><ModuleDefinitionFile>exports.def</ModuleDefinitionFile><AdditionalDependencies>d3d9.lib;gdi32.lib;user32.lib;shell32.lib;%(AdditionalDependencies)</AdditionalDependencies><GenerateDebugInformation>false</GenerateDebugInformation><OptimizeReferences>true</OptimizeReferences><EnableCOMDATFolding>true</EnableCOMDATFolding><SubSystem>Windows</SubSystem><TargetMachine>MachineX86</TargetMachine></Link>
+  </ItemDefinitionGroup>
+  <ItemGroup><ClCompile Include="MISLMotionLE.cpp" /><ClCompile Include="MislReader.cpp" /><ClCompile Include="MislMotion.cpp" /><ClCompile Include="SceneHooks.cpp" /><ClCompile Include="Engine.cpp" /><ClCompile Include="KhaosMenu.cpp" /></ItemGroup>
+  <ItemGroup><ClInclude Include="MislReader.h" /><ClInclude Include="MislMotion.h" /><ClInclude Include="SceneHooks.h" /><ClInclude Include="Engine.h" /><ClInclude Include="CanonicalSkeleton.h" /><ClInclude Include="Log.h" /><ClInclude Include="KhaosMenu.h" /><None Include="exports.def" /><None Include="FREECLIMB-GPL-3.0.txt" /></ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets" />
+</Project>
+

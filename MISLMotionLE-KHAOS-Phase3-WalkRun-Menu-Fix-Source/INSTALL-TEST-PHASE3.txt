@@ -1,0 +1,49 @@
+MISLMotion LE — Fase 3: menu e ajustes da locomoção no chão
+
+Requisitos
+- Skyrim Legendary Edition 1.9.32.0 e SKSE 1.7.3.
+- MISLMotionLE-Phase3-LE.zip e o pacote de recurso separado que instala Data\SKSE\Plugins\MISMotionMatching.misl.
+- KHA-OS instalado para abrir o painel de ajustes. Sem KHA-OS, a DLL continua a carregar, mas não há menu.
+- Usa um perfil de teste separado no Mod Organizer 2.
+
+Instalação
+1. Instala este ZIP pelo MO2 como mod separado.
+2. Ativa o recurso MISL à parte; o ficheiro deve ficar em Data\SKSE\Plugins\MISMotionMatching.misl.
+3. Inicia pelo SKSE e carrega um save onde o personagem já esteja no mundo.
+4. Abre MISL Motion LE no menu KHA-OS. Os grupos começam ativos. Desativar um grupo oculta os respetivos ajustes.
+
+Menu e ajustes
+- Cada grupo mostra Inicio, Ciclo, Paragem e Transicao. Velocidade varia de 0.25x a 2.50x; duracao varia de 0 a 10 segundos. Zero mantém a duracao original do clip; valores entre 0 e 0.5 segundos são descartados para impedir clips acelerados por engano.
+- A suavizacao varia de 0 a 1.5 segundos e controla o crossfade entre poses. Não altera diretamente o yaw/rotação do personagem que o COEUS/TDM controla.
+- As opções ficam em Documents\My Games\Skyrim\SKSE\MISLMotionLE.ini.
+- Nesta entrega, Inicio/Ciclo de Andar, Correr e Sprint têm ajustes separados. Sprint exige Shift e o bit Sprint do jogo; usa clips MISL próprios para frente e diagonais. Nas outras direcoes, usa Run até haver clips Sprint correspondentes. Há clips de transicao frontal Walk/Run↔Sprint; Paragem e Parado/viradas ainda aguardam suporte no motor.
+- Walk/Run segue os flags do jogo sem inversão: `walkBit=1` seleciona Walk e `runBit=1` seleciona Run. Se os dois vierem ativos, Running tem prioridade; se nenhum vier ativo, o código mantém Walk. O log inclui os bits e o grupo escolhido.
+- Se a configuração antiga tiver uma duração entre 0 e 0.5 s, ela é ignorada e o clip volta à duração MISL. O log regista essa correção.
+- Confirmação no log: ao mover em modo Run, procura `effective=run`; em modo Walk, `effective=walk`. Sprint só deve aparecer com Shift pressionado e flag Sprint ativo; em diagonais sem clip Sprint, o grupo volta a Run. Ao abrir o painel, procura `KHA-OS menu: first frame drawn`. Erros ao criar atlas, capturar estado Direct3D ou desenhar ficam registados com o código do erro.
+- Para velocidade/duracao: clique no grupo, na fase e depois no valor (-/+). Setas esquerda/direita ajustam velocidade; cima/baixo ajustam duracao. ESC fecha.
+
+Primeiro teste recomendado
+1. Usa um save já livre no mundo. Para isolar a primeira validação, desativa temporariamente FreeClimb, FreeRun, SoftTarget/RaySense e COEUS/TDM; deixa ativos apenas MISLMotionLE e o recurso MISL. Não precisas começar um jogo novo nem testar a introdução algemada.
+2. Mantém instalado o XP32MSE/XPMSE feito para Skyrim LE; não substituas por ficheiros de esqueleto da edição SE. A árvore extensa é parte da configuração que queremos validar.
+3. Testa andar e correr nas 8 direções; alterna parado → movimento → parado; muda de direção enquanto te moves.
+4. Testa stealth, natação, arma desembainhada, combate, sentado e saltos. O MISLMotionLE deve ceder e deixar o comportamento normal do Skyrim nessas condições.
+5. Salto e vault continuam sem clips MISL nesta fase.
+
+FreeClimb / FreeRun
+- FreeClimb: para usar os dois juntos durante escalada, acrescenta a exportação opcional FreeClimbLE_GetTraversalState ao teu projeto FreeClimb e recompila-o. Sem essa exportação, o MISLMotionLE mantém a locomoção no chão ativa; desativa o FreeClimb para o teste isolado desta fase.
+- FreeRun: testa primeiro a locomoção sem slide; depois inicia e termina vários slides. Durante cada slide, o log deve mostrar `FreeRun.SkyParkourSliding=read/1` e uma linha `MISL handoff` ao começar. Ao terminar, deve surgir a linha de retoma. Vaults, ledge grabs e rolls ainda não têm handoff nesta fase.
+- A DLL nova não instala nem altera FreeClimb, FreeRun ou SoftTarget.
+
+Resultado esperado
+- O log Documents\My Games\Skyrim\SKSE\MISLMotionLE.log regista os clips decodificados, os nós de bacia/coluna/pernas, o estado selecionado e a contagem de poses aplicadas/sobrescritas. Ao andar/correr, espera `phase=start` ou `phase=loop`, um clip diferente de `-`, `poseRequested=1` e linhas `pose:` com passagens aplicadas.
+- Se ainda não houver pose visível, procura `pose engine: live flattened skeleton refreshed by bone name`, `pose pass:` e `pose:`. `bone-rebind-failed` indica que os nomes/entradas do esqueleto atual não puderam ser ligados; os outros motivos de recusa aparecem em `pose pass:`. `mode=0` e `mode=1` indicam os dois caminhos de aplicação.
+- Se aparecer `handoff=FreeClimb-active` ou `handoff=SoftTarget-near-obstacle`, o log diz quem está a suspender o MISL. Desativa esse mod durante o teste isolado.
+- 82/99 ossos ligados é o valor esperado: 17 posições são reservadas ao motor do jogo. Confirma no log que COM, Pelvis, Spine, coxas, gémeos e pés têm entradas e nós.
+- Com tudo carregado, a pose deve variar com a direção e com andar/correr. Início e ciclo usam os ajustes do menu; paragens e viradas ainda não são reproduzidas nesta versão.
+- Esta é uma primeira reprodução de chão; ainda não há pivots dedicados, mudanças de marcha originais ou seleção por trajetória.
+- A DLL não deve fazer raycasts nem leituras de ambiente.
+
+Se não aparecer animação
+- Confirma runtime 1.9.32.0, SKSE 1.7.3 e caminho do `.misl`.
+- Envia as linhas `MISL ground` e `MISLMotionLE` do log.
+- Se FreeClimb estiver instalado durante escalada, recompila-o com a exportação opcional de estado para permitir a cedência seletiva da pose.
