@@ -245,14 +245,14 @@ jobs:
             $dll = Get-ChildItem $env:SKSE_ROOT -Recurse -Filter MISLMotionLE.dll -ErrorAction SilentlyContinue | Select-Object -First 1
           }
           if ($dll) {
-            $package = Join-Path $env:GITHUB_WORKSPACE 'package\MISLMotionLE-Phase2'
+            $package = Join-Path $env:GITHUB_WORKSPACE 'package\MISLMotionLE-Phase3'
             $pluginDir = Join-Path $package 'Data\SKSE\Plugins'
             New-Item -ItemType Directory -Force $pluginDir | Out-Null
             Copy-Item $dll.FullName (Join-Path $pluginDir 'MISLMotionLE.dll') -Force
-            Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'INSTALL-TEST-PHASE2.txt') (Join-Path $package 'README.txt') -Force
+            Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'INSTALL-TEST-PHASE3.txt') (Join-Path $package 'README.txt') -Force
             Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'THIRD-PARTY-NOTICES.txt') (Join-Path $package 'THIRD-PARTY-NOTICES.txt') -Force
             Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'misl-motion-le\FREECLIMB-GPL-3.0.txt') (Join-Path $package 'FREECLIMB-GPL-3.0.txt') -Force
-            $installZip = Join-Path $out 'MISLMotionLE-Phase2-LE.zip'
+            $installZip = Join-Path $out 'MISLMotionLE-Phase3-LE.zip'
             Compress-Archive -Path (Join-Path $package '*') -DestinationPath $installZip -CompressionLevel Optimal -Force
             Write-Host "Installable package created: $installZip"
           } else {
@@ -267,8 +267,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: MISLMotionLE-Phase2-LE
+          name: MISLMotionLE-Phase3-LE
           path: out
           if-no-files-found: warn
+
 
 
