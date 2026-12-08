@@ -22,6 +22,7 @@ void SceneHooksStartReport();
 // Afinacoes: poseMode 1 = escrever os locais ANTES de cada passagem (como o original; padrao),
 // 0 = escrever o mundo DEPOIS da passagem (modo antigo, so para comparar). entryBlend/exitBlend em segundos.
 void SceneHooksConfigure(int poseMode, float entryBlend, float exitBlend);
+void SceneHooksSetExitBlend(float seconds);
 
 // Liga os ossos canonicos (99 posicoes: indice da entrada da tabela achatada, -1 = nenhuma).
 void SceneHooksBindBones(const int * entryIndex);

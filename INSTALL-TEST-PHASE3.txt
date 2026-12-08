@@ -10,16 +10,18 @@ Instalação
 1. Instala este ZIP pelo MO2 como mod separado.
 2. Ativa o recurso MISL à parte; o ficheiro deve ficar em Data\SKSE\Plugins\MISMotionMatching.misl.
 3. Inicia pelo SKSE e carrega um save onde o personagem já esteja no mundo.
-4. Abre MISL Motion LE no menu KHA-OS. Os grupos começam ativos. Desativar um grupo oculta os respetivos ajustes.
+4. Abre MISL Motion LE no menu KHA-OS. Run e Sprint começam ativos; Walk fica desligado e não é escolhido pelo motor de movimento.
 
 Menu e ajustes
 - Cada grupo mostra Inicio, Ciclo, Paragem e Transicao. Velocidade varia de 0.25x a 2.50x; duracao varia de 0 a 10 segundos. Zero mantém a duracao original do clip; valores entre 0 e 0.5 segundos são descartados para impedir clips acelerados por engano.
 - A suavizacao varia de 0 a 1.5 segundos e controla o crossfade entre poses. Não altera diretamente o yaw/rotação do personagem que o COEUS/TDM controla.
-- O pacote instala `Data\SKSE\Plugins\MISLMotionLE.ini` com todos os grupos ativos e valores neutros. O KHA-OS lê e atualiza esse arquivo no perfil do MO2 (os arquivos alterados pelo jogo podem aparecer em Overwrite, conforme a configuração do perfil).
-- Nesta entrega, Inicio/Ciclo de Andar, Correr e Sprint têm ajustes separados. Sprint exige Shift e o bit Sprint do jogo; usa clips MISL próprios para frente e diagonais. Nas outras direcoes, usa Run até haver clips Sprint correspondentes. Há clips de transicao frontal Walk/Run↔Sprint; Paragem e Parado/viradas ainda aguardam suporte no motor.
-- Walk/Run segue os flags do jogo sem inversão: `walkBit=1` seleciona Walk e `runBit=1` seleciona Run. Se os dois vierem ativos, Running tem prioridade; se nenhum vier ativo, o código mantém Walk. O log inclui os bits e o grupo escolhido.
+- O pacote instala `Data\SKSE\Plugins\MISLMotionLE.ini` com valores neutros. O KHA-OS lê e atualiza esse ficheiro no perfil do MO2 (os ficheiros alterados pelo jogo podem aparecer em Overwrite, conforme o perfil).
+- WASD sem Shift seleciona MISL Run (trote). Shift seleciona MISL Sprint. O motor ignora os flags Walk/Run do jogo para a escolha do grupo. Os ciclos mantêm velocidade fixa, conforme o valor escolhido no KHA-OS/INI. Start→Loop tem crossfade de pelo menos 300 ms.
+- O recurso atual tem três loops Sprint: frente e diagonais dianteiras. Se Shift for usado numa direção sem clip Sprint, MISL cede a pose ao grafo de animação do Skyrim, sem substituir o Sprint por outro clip MISL. As transições Run↔Sprint frontais usam os clips MISL disponíveis. Paragem e Parado/viradas ainda aguardam suporte no motor.
+- O botão `Monitor` abre uma janela com o grupo, fase, direção e clip ativos. Fecha o painel principal com X ou ESC para confirmar que o monitor continua visível; o X do monitor fecha apenas a sobreposição. Arrasta o título do monitor para o mover. Se o monitor desaparecer ao fechar o painel, confirma no log se o KHA-OS continua a chamar `RenderFrame` com `open=0`.
+- TUDM: pressiona Alt uma vez durante a movimentação. O plugin cede a pose por 850 ms para a animação de dodge. Ajusta `[Compatibility] TUDMAltHandoffMs` no INI se a duração do dodge do perfil for diferente.
 - Se a configuração antiga tiver uma duração entre 0 e 0.5 s, ela é ignorada e o clip volta à duração MISL. O log regista essa correção.
-- Confirmação no log: ao mover em modo Run, procura `effective=run`; em modo Walk, `effective=walk`. Sprint só deve aparecer com Shift pressionado e flag Sprint ativo; em diagonais sem clip Sprint, o grupo volta a Run. O KHA-OS regista `query accepted`, `host attached`, `toggle callback`, `first open RenderFrame`, `font atlas built` e `first frame drawn`; uma dessas etapas ausente localiza onde o menu para. Falhas ao criar atlas, capturar estado Direct3D ou desenhar ficam registadas com o código do erro.
+- Confirmação no log: WASD deve indicar `effective=run`; Shift+WASD deve indicar `effective=sprint` nas direções com clip. Procura `MISL handoff: yielding ground pose to TUDM-Alt` ao esquivar e `MISL handoff: TUDM-Alt ended` ao retomar. A janela monitor deve indicar Start, Loop ou Transition e o ID do clip em execução.
 - Para velocidade/duracao: clique no grupo, na fase e depois no valor (-/+). Setas esquerda/direita ajustam velocidade; cima/baixo ajustam duracao. ESC fecha.
 
 Primeiro teste recomendado

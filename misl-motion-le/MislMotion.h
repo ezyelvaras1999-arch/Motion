@@ -17,10 +17,13 @@ struct MislMotionSettings
 	float speed[kMislGroupCount][kMislPhaseCount];
 	float duration[kMislGroupCount][kMislPhaseCount];
 	float directionSmooth;
+	bool tudmAltHandoff;
+	float tudmHandoffSeconds;
 };
 void MislMotionGetSettings(MislMotionSettings * settings);
 void MislMotionSetGroupEnabled(int group, bool enabled);
 void MislMotionSetPhase(int group, int phase, float speed, float duration);
 void MislMotionSetDirectionSmooth(float seconds);
 void MislMotionSaveSettings();
+void MislMotionGetRuntimeInfo(char * out, size_t capacity);
 

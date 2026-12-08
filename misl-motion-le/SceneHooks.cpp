@@ -922,6 +922,11 @@ void SceneHooksConfigure(int poseMode, float entryBlend, float exitBlend)
 	g_exitBlend = exitBlend < 0.0f ? 0.0f : (exitBlend > 1.5f ? 1.5f : exitBlend);
 }
 
+void SceneHooksSetExitBlend(float seconds)
+{
+	g_exitBlend = seconds < 0.0f ? 0.0f : (seconds > 1.5f ? 1.5f : seconds);
+}
+
 void SceneHooksBindBones(const int * entryIndex)
 {
 	InterlockedExchange(&g_retargetProbeLogged, 0);

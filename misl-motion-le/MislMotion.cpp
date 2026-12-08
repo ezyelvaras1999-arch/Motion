@@ -54,7 +54,10 @@ namespace
 	int g_activeGait = -1, g_activeDir = -1, g_activeKind = -1;
 	int g_activeTransition = -1;
 	DWORD g_phaseStart = 0;
+	float g_phaseBlend = 0.18f;
 	int g_poseKey = 0;
+	DWORD g_tudmYieldUntil = 0;
+	bool g_altWasDown = false;
 	typedef int (__cdecl * FreeClimbStateFn)();
 	typedef int (__cdecl * SoftTargetHandoffFn)(float *, float *);
 	volatile LONG g_interopState = 0; // 0 = not checked, 1 = resolving, 2 = resolved
@@ -386,6 +389,8 @@ namespace
 			for(int p = 0; p < kMislPhaseCount; ++p) { g_settings.speed[g][p] = 1.0f; g_settings.duration[g][p] = 0.0f; }
 		}
 		g_settings.directionSmooth = 0.18f;
+	g_settings.tudmAltHandoff = true;
+	g_settings.tudmHandoffSeconds = 0.85f;
 		InterlockedExchange(&g_settingsInitialized, 1);
 	}
 	void LoadSettings(const char * path)
@@ -419,6 +424,10 @@ namespace
 			}
 		}
 		g_settings.directionSmooth = (float)GetPrivateProfileIntA("Direction", "SmoothMs", 180, g_settingsPath) / 1000.0f;
+		g_settings.tudmAltHandoff = GetPrivateProfileIntA("Compatibility", "TUDMAltHandoff", 1, g_settingsPath) != 0;
+		g_settings.tudmHandoffSeconds = (float)GetPrivateProfileIntA("Compatibility", "TUDMAltHandoffMs", 850, g_settingsPath) / 1000.0f;
+		if(g_settings.tudmHandoffSeconds < 0.25f) g_settings.tudmHandoffSeconds = 0.25f;
+		if(g_settings.tudmHandoffSeconds > 2.0f) g_settings.tudmHandoffSeconds = 2.0f;
 		if(!IsRegularFile(g_settingsPath))
 			_MESSAGE("settings: INI not found; using built-in defaults (expected in Data\\SKSE\\Plugins and written after the first menu change): %s",g_settingsPath);
 		else
@@ -440,6 +449,8 @@ namespace
 			}
 		}
 		_snprintf_s(value, sizeof(value), _TRUNCATE, "%d", (int)(g_settings.directionSmooth * 1000.0f + 0.5f)); WritePrivateProfileStringA("Direction", "SmoothMs", value, g_settingsPath);
+		WritePrivateProfileStringA("Compatibility", "TUDMAltHandoff", g_settings.tudmAltHandoff ? "1" : "0", g_settingsPath);
+		_snprintf_s(value, sizeof(value), _TRUNCATE, "%d", (int)(g_settings.tudmHandoffSeconds * 1000.0f + 0.5f)); WritePrivateProfileStringA("Compatibility", "TUDMAltHandoffMs", value, g_settingsPath);
 	}
 	bool Sample(const MotionClip & clip, DWORD start, float * pose, float speed = 1.0f, float duration = 0.0f)
 	{
@@ -578,6 +589,24 @@ void MislMotionTick()
 	LockSettings(); settings = g_settings; UnlockSettings();
 	Actor * player = Engine::Player();
 	const UInt32 flags = player ? Engine::ActorFlags1(player) : 0;
+	const DWORD now = GetTickCount();
+	const bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+	if(settings.tudmAltHandoff && altDown && !g_altWasDown) {
+		g_tudmYieldUntil = now + (DWORD)(settings.tudmHandoffSeconds * 1000.0f);
+		_MESSAGE("MISL handoff: Alt input detected; yielding pose for %u ms for TUDM dodge",(unsigned)(settings.tudmHandoffSeconds * 1000.0f));
+	}
+	g_altWasDown = altDown;
+	const bool tudmYield = settings.tudmAltHandoff && g_tudmYieldUntil != 0 && (LONG)(g_tudmYieldUntil - now) > 0;
+	if(g_tudmYieldUntil && !tudmYield) g_tudmYieldUntil = 0;
+	SceneHooksSetExitBlend(tudmYield ? 0.06f : 0.22f);
+	if(tudmYield)
+	{
+		LogInteropYield(true, "TUDM-Alt");
+		SceneHooksSetPose(false, NULL, 0, 0.0f);
+		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1; g_activeTransition = -1;
+		LogMotionDiagnostic(flags, true, false, false, "TUDM-Alt");
+		return;
+	}
 	bool slideVariableFound = false;
 	const bool freeRunSliding = FreeRunSlideState(player, &slideVariableFound);
 	const bool eligible = Eligible(player, flags);
@@ -631,7 +660,6 @@ void MislMotionTick()
 		LogMotionDiagnostic(flags, true, slideVariableFound, false, "sprint-direction-unavailable");
 		return;
 	}
-	const DWORD now = GetTickCount();
 	if(direction < 0 || !settings.enabled[group])
 	{
 		// The catalog stop clips last several seconds, but this prototype has no
@@ -663,11 +691,12 @@ void MislMotionTick()
 		if(transition >= 0 && g_transitions[transition].frameCount) {
 			g_phase = kPhaseTransition; g_activeTransition = transition; g_activeKind = kTransitionKind;
 			g_phaseStart = now; ++g_poseKey;
+			g_phaseBlend = settings.directionSmooth;
 		} else {
 		MotionClip & start = g_clips[gait][kStart][direction];
 			const bool beginAuthoredStart = g_phase == kPhaseIdle || (gait == 2 && gaitChanged);
-			if(beginAuthoredStart && start.frameCount) { g_phase = kPhaseStart; g_activeKind = kStart; g_phaseStart = now; ++g_poseKey; }
-			else { g_phase = kPhaseLoop; g_activeKind = kLoop; g_phaseStart = now; ++g_poseKey; }
+			if(beginAuthoredStart && start.frameCount) { g_phase = kPhaseStart; g_activeKind = kStart; g_phaseStart = now; ++g_poseKey; g_phaseBlend = settings.directionSmooth; }
+			else { g_phase = kPhaseLoop; g_activeKind = kLoop; g_phaseStart = now; ++g_poseKey; g_phaseBlend = settings.directionSmooth; }
 			g_activeTransition = -1;
 		}
 		g_activeGait = gait; g_activeDir = direction;
@@ -681,15 +710,17 @@ void MislMotionTick()
 			return;
 		}
 		g_phase = kPhaseLoop; g_activeKind = kLoop; g_activeTransition = -1; g_phaseStart = now; ++g_poseKey;
+		g_phaseBlend = settings.directionSmooth < 0.30f ? 0.30f : settings.directionSmooth;
 	}
 	if(g_phase == kPhaseStart)
 	{
 		MotionClip & start = g_clips[g_activeGait][kStart][g_activeDir];
 		if(Sample(start, g_phaseStart, g_pose, settings.speed[group][kMislStart], settings.duration[group][kMislStart])) { SceneHooksSetPose(true, g_pose, g_poseKey, settings.directionSmooth); LogMotionDiagnostic(flags, true, slideVariableFound, false); return; }
 		g_phase = kPhaseLoop; g_activeKind = kLoop; g_phaseStart = now; ++g_poseKey;
+		g_phaseBlend = settings.directionSmooth < 0.30f ? 0.30f : settings.directionSmooth;
 	}
 	MotionClip & loop = g_clips[g_activeGait][kLoop][g_activeDir];
-	if(Sample(loop, g_phaseStart, g_pose, settings.speed[group][kMislLoop], settings.duration[group][kMislLoop])) SceneHooksSetPose(true, g_pose, g_poseKey, settings.directionSmooth);
+	if(Sample(loop, g_phaseStart, g_pose, settings.speed[group][kMislLoop], settings.duration[group][kMislLoop])) SceneHooksSetPose(true, g_pose, g_poseKey, g_phaseBlend);
 	else SceneHooksSetPose(false, NULL, 0, settings.directionSmooth);
 	LogMotionDiagnostic(flags, true, slideVariableFound, false);
 }
@@ -724,4 +755,29 @@ void MislMotionSetDirectionSmooth(float seconds)
 void MislMotionSaveSettings()
 {
 	LockSettings(); SaveSettings(); UnlockSettings();
+}
+
+void MislMotionGetRuntimeInfo(char * out, size_t capacity)
+{
+	if(!out || !capacity) return;
+	if(g_tudmYieldUntil && (LONG)(g_tudmYieldUntil - GetTickCount()) > 0) {
+		_snprintf_s(out, capacity, _TRUNCATE, "TUDM dodge / MISL yielded (Alt)\nPose cedida ao grafo do Skyrim");
+		return;
+	}
+	if(!InterlockedCompareExchange(&g_ready, 0, 0)) {
+		_snprintf_s(out, capacity, _TRUNCATE, "MISL a carregar\nA aguardar DataLoaded");
+		return;
+	}
+	if(g_activeGait < 0 || g_activeGait >= kGaits || g_activeDir < 0 || g_activeDir >= kDirs || g_phase == kPhaseIdle) {
+		_snprintf_s(out, capacity, _TRUNCATE, "Grafo de animacao do Skyrim\nSem clip MISL ativo");
+		return;
+	}
+	const char * gaits[] = { "Walk", "Run", "Sprint" };
+	const char * dirs[] = { "F", "FL", "FR", "B", "BL", "BR", "L", "R" };
+	const char * clip = "-";
+	if(g_phase == kPhaseTransition && g_activeTransition >= 0 && g_activeTransition < kTransitionCount)
+		clip = g_transitions[g_activeTransition].id.c_str();
+	else if(g_activeKind >= 0 && g_activeKind < kKinds)
+		clip = g_clips[g_activeGait][g_activeKind][g_activeDir].id.c_str();
+	_snprintf_s(out, capacity, _TRUNCATE, "%s / %s / %s\n%s", gaits[g_activeGait], PhaseName(g_phase), dirs[g_activeDir], clip);
 }

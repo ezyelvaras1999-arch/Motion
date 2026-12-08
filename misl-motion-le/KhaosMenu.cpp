@@ -16,12 +16,16 @@ const DWORD kFvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1;
 struct Vertex { float x,y,z,rhw; DWORD color; float u,v; };
 volatile LONG g_open = 0;
 volatile LONG g_hosted = 0;
+volatile LONG g_monitorOpen = 0;
 int g_group = kMislRun, g_phase = kMislLoop;
 volatile LONG g_uiLock = 0;
 int g_width = 0, g_height = 0;
 int g_panelX = 0, g_panelY = 0, g_panelW = 600, g_panelH = 460;
 int g_dragDX = 0, g_dragDY = 0;
 bool g_positioned = false, g_dragging = false, g_resizing = false, g_savedFlash = false;
+int g_monitorX = 24, g_monitorY = 24, g_monitorDX = 0, g_monitorDY = 0;
+bool g_monitorDragging = false;
+bool g_mouseCapturedByUi = false;
 IDirect3DDevice9 *g_device = NULL;
 IDirect3DTexture9 *g_atlas = NULL;
 float g_advance[128] = {};
@@ -29,6 +33,7 @@ std::vector<Vertex> g_vertices;
 bool g_atlasFailedLogged = false, g_renderLogged = false, g_drawFailedLogged = false;
 bool g_queryLogged = false, g_callbackLogged = false, g_openFrameLogged = false, g_noDeviceLogged = false, g_smallViewportLogged = false;
 bool g_atlasBuiltLogged = false, g_beginSceneLogged = false;
+bool g_monitorOnlyFrameLogged = false;
 const char *g_groups[] = { "Parado / viradas", "Walk (nao aplicado)", "Run (trote / WASD)", "Sprint (Shift + WASD)" };
 const char *g_phases[] = { "Inicio", "Ciclo", "Paragem", "Transicao" };
 
@@ -186,16 +191,17 @@ extern "C" __declspec(dllexport) bool KHAOS_IsMenuOpen() { return KhaosMenuOpen(
 extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,int width,int height)
 {
 	const bool isOpen=KhaosMenuOpen();
+	const bool monitorOpen=InterlockedCompareExchange(&g_monitorOpen,0,0)!=0;
 	if(!g_callbackLogged) {
 		_MESSAGE("KHA-OS API: first RenderFrame callback (open=%d hosted=%d hwnd=%p device=%p size=%dx%d)",isOpen?1:0,InterlockedCompareExchange(&g_hosted,0,0),hwnd,device,width,height);
 		g_callbackLogged=true;
 	}
-	if(!isOpen) return;
+	if(!isOpen && !monitorOpen) return;
 	if(!g_openFrameLogged) { _MESSAGE("KHA-OS API: first open RenderFrame (hosted=%d hwnd=%p device=%p size=%dx%d)",InterlockedCompareExchange(&g_hosted,0,0),hwnd,device,width,height); g_openFrameLogged=true; }
 	if(!device) { if(!g_noDeviceLogged) { _MESSAGE("KHA-OS menu: open but host supplied a null Direct3D device"); g_noDeviceLogged=true; } return; }
-	if(width<600 || height<460) { if(!g_smallViewportLogged) { _MESSAGE("KHA-OS menu: viewport too small for panel (%dx%d; need at least 600x460)",width,height); g_smallViewportLogged=true; } return; }
+	if((isOpen && (width<600 || height<460)) || (!isOpen && monitorOpen && (width<420 || height<90))) { if(!g_smallViewportLogged) { _MESSAGE("KHA-OS: viewport too small for the requested window (%dx%d)",width,height); g_smallViewportLogged=true; } return; }
 	UiLock lock;
-	if(!KhaosMenuOpen()) return;
+	if(!KhaosMenuOpen() && !InterlockedCompareExchange(&g_monitorOpen,0,0)) return;
 	IDirect3DDevice9 *d=(IDirect3DDevice9*)device;
 	if(g_device!=d) { if(g_atlas){g_atlas->Release();g_atlas=NULL;} g_device=d; }
 	if(!g_atlas && !BuildAtlas(d)) {
@@ -215,6 +221,7 @@ extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,
 		state->Release(); return;
 	}
 	g_width=width; g_height=height; g_vertices.clear(); g_vertices.reserve(5000);
+	if(isOpen) {
 	if(!g_positioned) { g_panelX=(width-g_panelW)/2; g_panelY=(height-g_panelH)/2; g_positioned=true; }
 	if(g_panelW>width)g_panelW=width; if(g_panelH>height)g_panelH=height;
 	if(g_panelX+g_panelW>width) g_panelX=width-g_panelW; if(g_panelY+g_panelH>height) g_panelY=height-g_panelH;
@@ -223,7 +230,10 @@ extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,
 	AddRect((float)x,(float)y,(float)pw,(float)ph,0xF0182029); AddRect((float)x,(float)y,(float)pw,3,0xFFD9BE7F);
 	AddText((float)x+22,(float)y+13,(float)pw-80,0xFFD9BE7F,"KHA-OS | MISL MOTION LE",21);
 	AddRect((float)(x+pw-40),(float)y+8,30,28,0xFF573A3A); AddText((float)x+pw-33,(float)y+8,24,0xFFFFFFFF,"X",18);
-	AddText((float)x+22,(float)y+39,(float)pw-44,0xFFEDE7D6,"WASD usa Run (trote); Shift usa Sprint. Ciclos sem aceleracao automatica.",16);
+	AddText((float)x+22,(float)y+39,(float)pw-205,0xFFEDE7D6,"WASD: Run (trote); Shift: Sprint.",16);
+	AddRect((float)(x+pw-174),(float)y+31,128,24,0xFF344657);
+	char monitorLabel[32]; _snprintf_s(monitorLabel,sizeof(monitorLabel),_TRUNCATE,"Monitor: %s",monitorOpen?"ON":"OFF");
+	AddText((float)x+pw-166,(float)y+33,115,0xFFEDE7D6,monitorLabel,14);
 	MislMotionSettings s; MislMotionGetSettings(&s);
 	for(int i=0;i<kMislGroupCount;++i) {
 		const int rowY=y+76+i*38;
@@ -253,6 +263,19 @@ extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,
 	AddText((float)x+24,(float)y+436,(float)pw-210,0xFF9AA3AD,"Clique nos valores +/-; setas alteram; arraste o topo; ESC fecha.",15);
 	AddRect((float)(x+pw-170),(float)(y+ph-39),92,27,0xFF31513D); AddText((float)x+pw-157,(float)(y+ph-36),75,0xFFFFFFFF,g_savedFlash?"Guardado":"Guardar",15);
 	AddRect((float)(x+pw-22),(float)(y+ph-22),18,18,0xFF9AA3AD);
+	}
+	if(monitorOpen) {
+		if(g_monitorX+420>width)g_monitorX=width-420; if(g_monitorY+90>height)g_monitorY=height-90;
+		if(g_monitorX<0)g_monitorX=0; if(g_monitorY<0)g_monitorY=0;
+		const int ox=g_monitorX, oy=g_monitorY;
+		AddRect((float)ox,(float)oy,420,90,0xF0182029); AddRect((float)ox,(float)oy,420,26,0xFF344657);
+		AddText((float)ox+10,(float)oy+3,360,0xFFD9BE7F,"MISL LIVE MONITOR",15);
+		AddRect((float)(ox+388),(float)oy+3,24,20,0xFF573A3A); AddText((float)ox+394,(float)oy+2,16,0xFFFFFFFF,"X",14);
+		char runtime[256]={0}; MislMotionGetRuntimeInfo(runtime,sizeof(runtime));
+		char * secondLine=strchr(runtime,'\n');
+		if(secondLine) { *secondLine++=0; AddText((float)ox+10,(float)oy+34,400,0xFFEDE7D6,runtime,15); AddText((float)ox+10,(float)oy+58,400,0xFF9AA3AD,secondLine,13); }
+		else AddText((float)ox+10,(float)oy+38,400,0xFFEDE7D6,runtime,15);
+	}
 	const HRESULT beginResult=d->BeginScene();
 	const bool began=SUCCEEDED(beginResult);
 	if(!began && !g_beginSceneLogged) { _MESSAGE("KHA-OS menu: BeginScene returned 0x%08X; drawing inside host scene",(unsigned)beginResult); g_beginSceneLogged=true; }
@@ -263,6 +286,7 @@ extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,
 			if(!g_drawFailedLogged) { _MESSAGE("KHA-OS menu: Direct3D draw failed (0x%08X)",(unsigned)drawResult); g_drawFailedLogged=true; }
 		} else {
 			if(!g_renderLogged) { _MESSAGE("KHA-OS menu: first frame drawn at %dx%d",width,height); g_renderLogged=true; }
+			if(!isOpen && monitorOpen && !g_monitorOnlyFrameLogged) { _MESSAGE("KHA-OS live monitor: frame drawn while main KHA-OS panel is closed"); g_monitorOnlyFrameLogged=true; }
 		}
 	}
 	if(began) d->EndScene();
@@ -272,27 +296,36 @@ extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,
 }
 extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *hwnd,unsigned int msg,uintptr_t wp,intptr_t lp)
 {
-	if(!KhaosMenuOpen()) return false;
+	if(!KhaosMenuOpen() && !InterlockedCompareExchange(&g_monitorOpen,0,0) && !g_mouseCapturedByUi) return false;
 	UiLock lock;
-	if(!KhaosMenuOpen()) return false;
-	if(msg==WM_KEYDOWN && wp==VK_ESCAPE) { InterlockedExchange(&g_open,0); _MESSAGE("KHA-OS menu: closed by Escape"); return true; }
-	if(msg==WM_KEYDOWN && (wp==VK_LEFT || wp==VK_RIGHT)) { ChangeValue(false,wp==VK_LEFT?-1:1); return true; }
-	if(msg==WM_KEYDOWN && (wp==VK_UP || wp==VK_DOWN)) { ChangeValue(true,wp==VK_UP?1:-1); return true; }
-	if(msg==WM_LBUTTONUP) { g_dragging=false; g_resizing=false; g_savedFlash=false; return true; }
+	const bool menuOpen=KhaosMenuOpen(), monitorOpen=InterlockedCompareExchange(&g_monitorOpen,0,0)!=0;
+	if(msg==WM_KEYDOWN && wp==VK_ESCAPE && menuOpen) { InterlockedExchange(&g_open,0); _MESSAGE("KHA-OS menu: closed by Escape; monitor state preserved"); return true; }
+	if(menuOpen && msg==WM_KEYDOWN && (wp==VK_LEFT || wp==VK_RIGHT)) { ChangeValue(false,wp==VK_LEFT?-1:1); return true; }
+	if(menuOpen && msg==WM_KEYDOWN && (wp==VK_UP || wp==VK_DOWN)) { ChangeValue(true,wp==VK_UP?1:-1); return true; }
+	if(msg==WM_LBUTTONUP) { const bool hadUiClick=g_mouseCapturedByUi, hadDrag=g_dragging||g_resizing||g_monitorDragging; g_mouseCapturedByUi=false; g_dragging=false; g_resizing=false; g_monitorDragging=false; g_savedFlash=false; return menuOpen||hadUiClick||hadDrag; }
 	if(msg<WM_MOUSEFIRST || msg>WM_MOUSELAST) return false;
-	if(msg!=WM_LBUTTONDOWN && msg!=WM_MOUSEMOVE) return true;
+	if(msg!=WM_LBUTTONDOWN && msg!=WM_MOUSEMOVE) return menuOpen;
+	if(msg==WM_LBUTTONDOWN && (menuOpen||monitorOpen)) g_mouseCapturedByUi=true;
 	int mx=(int)(int16_t)(lp&0xFFFF), my=(int)(int16_t)((lp>>16)&0xFFFF);
 	RECT rc; if(hwnd && GetClientRect((HWND)hwnd,&rc) && rc.right>0 && rc.bottom>0 && g_width>0) { mx=(int)(mx*(float)g_width/rc.right); my=(int)(my*(float)g_height/rc.bottom); }
 	if(msg==WM_MOUSEMOVE) {
-		if(g_dragging && (wp&MK_LBUTTON)) { g_panelX=mx-g_dragDX; g_panelY=my-g_dragDY; if(g_panelX<0)g_panelX=0; if(g_panelY<0)g_panelY=0; if(g_panelX+g_panelW>g_width)g_panelX=g_width-g_panelW; if(g_panelY+g_panelH>g_height)g_panelY=g_height-g_panelH; }
+		if(g_monitorDragging && (wp&MK_LBUTTON)) { g_monitorX=mx-g_monitorDX; g_monitorY=my-g_monitorDY; if(g_monitorX<0)g_monitorX=0; if(g_monitorY<0)g_monitorY=0; if(g_monitorX+420>g_width)g_monitorX=g_width-420; if(g_monitorY+90>g_height)g_monitorY=g_height-90; }
+		else if(g_dragging && (wp&MK_LBUTTON)) { g_panelX=mx-g_dragDX; g_panelY=my-g_dragDY; if(g_panelX<0)g_panelX=0; if(g_panelY<0)g_panelY=0; if(g_panelX+g_panelW>g_width)g_panelX=g_width-g_panelW; if(g_panelY+g_panelH>g_height)g_panelY=g_height-g_panelH; }
 		else if(g_resizing && (wp&MK_LBUTTON)) { g_panelW=mx-g_panelX; g_panelH=my-g_panelY; if(g_panelW<600)g_panelW=600; if(g_panelH<460)g_panelH=460; if(g_panelX+g_panelW>g_width)g_panelW=g_width-g_panelX; if(g_panelY+g_panelH>g_height)g_panelH=g_height-g_panelY; }
-		else { g_dragging=false; g_resizing=false; }
+		else { g_dragging=false; g_resizing=false; g_monitorDragging=false; }
+		return menuOpen||g_monitorDragging;
+	}
+	if(monitorOpen && mx>=g_monitorX && mx<=g_monitorX+420 && my>=g_monitorY && my<=g_monitorY+90) {
+		if(mx>=g_monitorX+382 && my<g_monitorY+28) { InterlockedExchange(&g_monitorOpen,0); _MESSAGE("KHA-OS live monitor: closed"); return true; }
+		if(my<g_monitorY+27) { g_monitorDragging=true; g_dragging=g_resizing=false; g_monitorDX=mx-g_monitorX; g_monitorDY=my-g_monitorY; return true; }
 		return true;
 	}
+	if(!menuOpen) return false;
 	const int x=g_panelX,y=g_panelY,pw=g_panelW,ph=g_panelH;
 	if(mx<x || mx>x+pw || my<y || my>y+ph) return true;
 	if(my<y+58) {
 		if(mx>=x+pw-44) { InterlockedExchange(&g_open,0); _MESSAGE("KHA-OS menu: closed by window button"); return true; }
+		if(my>=y+30 && my<=y+57 && mx>=x+pw-185 && mx<=x+pw-40) { const LONG next=InterlockedCompareExchange(&g_monitorOpen,0,0)?0:1; InterlockedExchange(&g_monitorOpen,next); _MESSAGE("KHA-OS live monitor: %s",next?"opened":"closed"); return true; }
 		g_dragging=true; g_resizing=false; g_dragDX=mx-x; g_dragDY=my-y; return true;
 	}
 	if(mx>=x+pw-25 && my>=y+ph-25) { g_resizing=true; g_dragging=false; return true; }
