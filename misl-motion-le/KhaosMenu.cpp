@@ -1,151 +1,292 @@
 #include "KhaosMenu.h"
 #include "MislMotion.h"
+#include "Log.h"
 #include <windows.h>
 #include <d3d9.h>
 #include <stdint.h>
+#include <vector>
+#include <string.h>
 
-// KHA-OS v2 plugin ABI. Rendering uses the game's D3DX9 runtime when available.
 struct KHAOS_PluginInfo { unsigned int apiVersion, structSize, flags; const char *pluginId, *displayName, *category, *dllName, *originalHotkey, *description; };
-struct ID3DXFont : IUnknown {
-	virtual HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9 **) = 0;
-	virtual HRESULT STDMETHODCALLTYPE GetDescA(void *) = 0;
-	virtual HRESULT STDMETHODCALLTYPE GetDescW(void *) = 0;
-	virtual HDC STDMETHODCALLTYPE GetDC() = 0;
-	virtual HRESULT STDMETHODCALLTYPE GetGlyphData(UINT, IDirect3DTexture9 **, RECT *, POINT *) = 0;
-	virtual HRESULT STDMETHODCALLTYPE PreloadCharacters(UINT, UINT) = 0;
-	virtual HRESULT STDMETHODCALLTYPE PreloadGlyphs(UINT, UINT) = 0;
-	virtual HRESULT STDMETHODCALLTYPE PreloadTextA(LPCSTR, INT) = 0;
-	virtual HRESULT STDMETHODCALLTYPE PreloadTextW(LPCWSTR, INT) = 0;
-	virtual INT STDMETHODCALLTYPE DrawTextA(void *, LPCSTR, INT, RECT *, DWORD, D3DCOLOR) = 0;
-	virtual INT STDMETHODCALLTYPE DrawTextW(void *, LPCWSTR, INT, RECT *, DWORD, D3DCOLOR) = 0;
-	virtual HRESULT STDMETHODCALLTYPE OnLostDevice() = 0;
-	virtual HRESULT STDMETHODCALLTYPE OnResetDevice() = 0;
-};
-typedef HRESULT (WINAPI * CreateFontFn)(IDirect3DDevice9 *, INT, UINT, UINT, UINT, BOOL, DWORD, DWORD, DWORD, DWORD, LPCSTR, ID3DXFont **);
 
 namespace {
+const int kCell = 32, kCols = 16, kRows = 8, kAtlasW = kCell*kCols, kAtlasH = kCell*kRows;
+const int kSolid = 127;
+const DWORD kFvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1;
+struct Vertex { float x,y,z,rhw; DWORD color; float u,v; };
 volatile LONG g_open = 0;
 volatile LONG g_hosted = 0;
-int g_group = 1;
-int g_phase = 0;
+int g_group = kMislWalk, g_phase = kMislStart;
+SRWLOCK g_uiLock = SRWLOCK_INIT;
 int g_width = 0, g_height = 0;
 IDirect3DDevice9 *g_device = NULL;
-ID3DXFont *g_font = NULL;
-HMODULE g_d3dx = NULL;
+IDirect3DTexture9 *g_atlas = NULL;
+float g_advance[128] = {};
+std::vector<Vertex> g_vertices;
+bool g_atlasFailedLogged = false, g_renderLogged = false, g_drawFailedLogged = false;
+bool g_queryLogged = false, g_callbackLogged = false, g_openFrameLogged = false, g_noDeviceLogged = false, g_smallViewportLogged = false;
+bool g_atlasBuiltLogged = false, g_beginSceneLogged = false;
 const char *g_groups[] = { "Parado / viradas", "Andar", "Correr", "Sprint" };
 const char *g_phases[] = { "Inicio", "Ciclo", "Paragem", "Transicao" };
 
-void Text(ID3DXFont *font, int x, int y, int w, const char *s, D3DCOLOR color)
+struct UiLock { UiLock() { AcquireSRWLockExclusive(&g_uiLock); } ~UiLock() { ReleaseSRWLockExclusive(&g_uiLock); } };
+
+bool BuildAtlas(IDirect3DDevice9 *device)
 {
-	RECT r = { x, y, x + w, y + 30 };
-	font->DrawTextA(NULL, s, -1, &r, DT_LEFT | DT_NOCLIP, color);
+	HDC dc = CreateCompatibleDC(NULL);
+	if(!dc) return false;
+	BITMAPINFO info = {};
+	info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+	info.bmiHeader.biWidth = kAtlasW; info.bmiHeader.biHeight = -kAtlasH;
+	info.bmiHeader.biPlanes = 1; info.bmiHeader.biBitCount = 32; info.bmiHeader.biCompression = BI_RGB;
+	void *bits = NULL;
+	HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, NULL, 0);
+	if(!bitmap || !bits) { DeleteDC(dc); return false; }
+	HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
+	HFONT font = CreateFontW(-22,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_TT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
+	if(!font) font = CreateFontW(-22,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_TT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Arial");
+	HGDIOBJ oldFont = font ? SelectObject(dc,font) : NULL;
+	SetBkMode(dc,TRANSPARENT); SetTextColor(dc,RGB(255,255,255));
+	memset(bits,0,(size_t)kAtlasW*kAtlasH*4);
+	for(int ch=32; ch<=126; ++ch) {
+		const int x=(ch%kCols)*kCell, y=(ch/kCols)*kCell;
+		const wchar_t wc=(wchar_t)ch;
+		TextOutW(dc,x+3,y+2,&wc,1);
+		SIZE extent={};
+		if(GetTextExtentPoint32W(dc,&wc,1,&extent)) g_advance[ch]=(float)extent.cx;
+		else g_advance[ch]=12.0f;
+	}
+	GdiFlush();
+	const int sx=(kSolid%kCols)*kCell, sy=(kSolid/kCols)*kCell;
+	for(int y=0;y<kCell;++y) for(int x=0;x<kCell;++x) ((DWORD*)bits)[(size_t)(sy+y)*kAtlasW+sx+x]=0x00FFFFFF;
+	bool ok = SUCCEEDED(device->CreateTexture(kAtlasW,kAtlasH,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&g_atlas,NULL)) && g_atlas;
+	if(ok) {
+		D3DLOCKED_RECT lock={};
+		if(SUCCEEDED(g_atlas->LockRect(0,&lock,NULL,0))) {
+			const DWORD *src=(const DWORD*)bits;
+			for(int y=0;y<kAtlasH;++y) {
+				DWORD *dst=(DWORD*)((BYTE*)lock.pBits+(size_t)y*lock.Pitch);
+				for(int x=0;x<kAtlasW;++x) {
+					const DWORD p=src[(size_t)y*kAtlasW+x];
+					DWORD a=(p>>16)&255, ag=(p>>8)&255, ab=p&255;
+					if(ag>a)a=ag; if(ab>a)a=ab;
+					dst[x]=(a<<24)|0x00FFFFFF;
+				}
+			}
+			g_atlas->UnlockRect(0);
+		} else ok=false;
+	}
+	if(oldFont) SelectObject(dc,oldFont);
+	if(font) DeleteObject(font);
+	if(oldBitmap) SelectObject(dc,oldBitmap);
+	DeleteObject(bitmap); DeleteDC(dc);
+	if(!ok && g_atlas) { g_atlas->Release(); g_atlas=NULL; }
+	return ok;
 }
-void Box(IDirect3DDevice9 *d, float x, float y, float w, float h, D3DCOLOR color)
+
+void AddQuad(float x0,float y0,float x1,float y1,float u0,float v0,float u1,float v1,DWORD color)
 {
-	struct V { float x,y,z,rhw; D3DCOLOR c; } v[4] = {{x-.5f,y-.5f,0,1,color},{x+w-.5f,y-.5f,0,1,color},{x-.5f,y+h-.5f,0,1,color},{x+w-.5f,y+h-.5f,0,1,color}};
-	d->SetTexture(0, NULL); d->SetVertexShader(NULL); d->SetPixelShader(NULL); d->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE);
-	d->SetRenderState(D3DRS_ZENABLE,FALSE); d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE); d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
-	d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);
-	d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,v,sizeof(V));
+	x0-=0.5f; y0-=0.5f; x1-=0.5f; y1-=0.5f;
+	g_vertices.push_back({x0,y0,0,1,color,u0,v0}); g_vertices.push_back({x1,y0,0,1,color,u1,v0}); g_vertices.push_back({x1,y1,0,1,color,u1,v1});
+	g_vertices.push_back({x0,y0,0,1,color,u0,v0}); g_vertices.push_back({x1,y1,0,1,color,u1,v1}); g_vertices.push_back({x0,y1,0,1,color,u0,v1});
 }
-void EnsureFont(IDirect3DDevice9 *d)
+void AddRect(float x,float y,float w,float h,DWORD color)
 {
-	if(g_device != d) { if(g_font) { g_font->Release(); g_font=NULL; } g_device=d; }
-	if(g_font || !d) return;
-	if(!g_d3dx) g_d3dx=LoadLibraryA("d3dx9_42.dll");
-	if(!g_d3dx) return;
-	CreateFontFn create=(CreateFontFn)GetProcAddress(g_d3dx,"D3DXCreateFontA");
-	if(create) create(d,20,0,FW_NORMAL,1,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,"Arial",&g_font);
+	const float u=((kSolid%kCols)*kCell+kCell*.5f)/kAtlasW, v=((kSolid/kCols)*kCell+kCell*.5f)/kAtlasH;
+	AddQuad(x,y,x+w,y+h,u,v,u,v,color);
 }
-void GetSettings(MislMotionSettings &s) { MislMotionGetSettings(&s); }
-void ChangeValue(bool duration, int delta)
+void AddText(float x,float y,float maxWidth,DWORD color,const char *text,float px=20.0f)
 {
-	MislMotionSettings s; GetSettings(s);
+	if(!text) return;
+	const float scale=px/22.0f, glyph=26.0f*scale;
+	float cx=x;
+	for(const unsigned char *p=(const unsigned char*)text; *p; ++p) {
+		unsigned ch=*p;
+		if(ch=='\n') break;
+		if(ch<32 || ch>126) ch='?';
+		const float advance=(ch==' ')?g_advance[' ']*scale:g_advance[ch]*scale;
+		if(cx+advance>x+maxWidth) break;
+		if(ch!=' ') {
+			const float u0=((float)((ch%kCols)*kCell)+1.0f)/kAtlasW, v0=((float)((ch/kCols)*kCell)+1.0f)/kAtlasH;
+			const float u1=((float)((ch%kCols+1)*kCell)-1.0f)/kAtlasW, v1=((float)((ch/kCols+1)*kCell)-1.0f)/kAtlasH;
+			AddQuad(cx-2*scale,y-2*scale,cx-2*scale+glyph,y-2*scale+glyph,u0,v0,u1,v1,color);
+		}
+		cx+=advance;
+	}
+}
+void ChangeValue(bool duration,int delta)
+{
+	MislMotionSettings s; MislMotionGetSettings(&s);
 	float speed=s.speed[g_group][g_phase], seconds=s.duration[g_group][g_phase];
-	if(duration) seconds += delta * 0.05f; else speed += delta * 0.05f;
-	if(speed < .25f) speed=.25f; if(speed > 2.5f) speed=2.5f;
-	if(seconds < 0) seconds=0; if(seconds > 10) seconds=10;
+	if(duration) {
+		if(seconds<=0.001f) seconds=delta>0?0.5f:0.0f;
+		else seconds+=delta*0.05f;
+		if(seconds<0.5f) seconds=0.0f;
+		if(seconds>10.0f) seconds=10.0f;
+	} else {
+		speed+=delta*0.05f; if(speed<0.25f)speed=0.25f; if(speed>2.5f)speed=2.5f;
+	}
 	MislMotionSetPhase(g_group,g_phase,speed,seconds);
 }
 void ChangeSmooth(int delta)
 {
-	MislMotionSettings s; GetSettings(s);
-	MislMotionSetDirectionSmooth(s.directionSmooth + delta * 0.025f);
+	MislMotionSettings s; MislMotionGetSettings(&s);
+	MislMotionSetDirectionSmooth(s.directionSmooth+delta*0.025f);
+}
+void SetRenderStates(IDirect3DDevice9 *d,int width,int height)
+{
+	d->SetVertexShader(NULL); d->SetPixelShader(NULL); d->SetFVF(kFvf);
+	d->SetTexture(0,g_atlas); d->SetTexture(1,NULL);
+	d->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE); d->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE); d->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_DIFFUSE);
+	d->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE); d->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE); d->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
+	d->SetTextureStageState(1,D3DTSS_COLOROP,D3DTOP_DISABLE); d->SetTextureStageState(1,D3DTSS_ALPHAOP,D3DTOP_DISABLE);
+	d->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR); d->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR); d->SetSamplerState(0,D3DSAMP_MIPFILTER,D3DTEXF_NONE);
+	d->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP); d->SetSamplerState(0,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
+	d->SetRenderState(D3DRS_ZENABLE,FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE); d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
+	d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE); d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,FALSE); d->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
+	d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA); d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+	d->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE); d->SetRenderState(D3DRS_STENCILENABLE,FALSE); d->SetRenderState(D3DRS_COLORWRITEENABLE,0xF);
+	d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE); d->SetRenderState(D3DRS_LIGHTING,FALSE); d->SetRenderState(D3DRS_FOGENABLE,FALSE);
+	d->SetRenderState(D3DRS_SPECULARENABLE,FALSE); d->SetRenderState(D3DRS_FILLMODE,D3DFILL_SOLID); d->SetRenderState(D3DRS_SHADEMODE,D3DSHADE_GOURAUD);
+	d->SetRenderState(D3DRS_SRGBWRITEENABLE,FALSE);
+	D3DVIEWPORT9 vp={0,0,(DWORD)width,(DWORD)height,0.0f,1.0f}; d->SetViewport(&vp);
 }
 }
 
-void KhaosMenuToggle() { InterlockedExchange(&g_open, g_open ? 0 : 1); }
+void KhaosMenuToggle()
+{
+	UiLock lock;
+	LONG old;
+	do { old=InterlockedCompareExchange(&g_open,0,0); } while(InterlockedCompareExchange(&g_open,old?0:1,old)!=old);
+	_MESSAGE("KHA-OS menu: toggle callback -> %s (hosted=%d)",old?"closed":"opened",InterlockedCompareExchange(&g_hosted,0,0));
+}
 bool KhaosMenuOpen() { return InterlockedCompareExchange(&g_open,0,0)!=0; }
 
 extern "C" __declspec(dllexport) bool KHAOS_Query(KHAOS_PluginInfo *info)
 {
-	if(!info || info->structSize < sizeof(KHAOS_PluginInfo) || info->apiVersion < 1) return false;
+	if(!info || info->structSize<sizeof(KHAOS_PluginInfo) || info->apiVersion<1) return false;
 	info->apiVersion=2; info->structSize=sizeof(KHAOS_PluginInfo); info->flags=0;
 	info->pluginId="mislmotion.le"; info->displayName="MISL Motion LE"; info->category="Animation";
 	info->dllName="MISLMotionLE.dll"; info->originalHotkey="None"; info->description="Ground locomotion tuning for MISL animations";
+	if(!g_queryLogged) { _MESSAGE("KHA-OS API: query accepted (api=%u, struct=%u, plugin=%s)",info->apiVersion,info->structSize,info->pluginId); g_queryLogged=true; }
 	return true;
 }
-extern "C" __declspec(dllexport) void KHAOS_SetHosted(bool hosted) { InterlockedExchange(&g_hosted,hosted?1:0); if(!hosted) InterlockedExchange(&g_open,0); }
+extern "C" __declspec(dllexport) void KHAOS_SetHosted(bool hosted)
+{
+	const LONG oldHosted=InterlockedExchange(&g_hosted,hosted?1:0);
+	if(oldHosted!=(hosted?1:0)) _MESSAGE("KHA-OS API: host %s",hosted?"attached":"detached");
+	if(!hosted && InterlockedExchange(&g_open,0)) _MESSAGE("KHA-OS menu: closed by host detach");
+}
 extern "C" __declspec(dllexport) void KHAOS_ToggleMenu() { KhaosMenuToggle(); }
 extern "C" __declspec(dllexport) bool KHAOS_IsMenuOpen() { return KhaosMenuOpen(); }
-extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *, void *device, int width, int height)
+extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,int width,int height)
 {
-	if(!KhaosMenuOpen() || !device || width<640 || height<480) return;
-	IDirect3DDevice9 *d=(IDirect3DDevice9 *)device; EnsureFont(d); if(!g_font) return;
-	IDirect3DStateBlock9 *state=NULL; if(FAILED(d->CreateStateBlock(D3DSBT_ALL,&state)) || !state) return; state->Capture();
-	const int x=width/2-310, y=height/2-250; g_width=width; g_height=height;
-	Box(d,(float)x,(float)y,620,500,0xF0182029); Box(d,(float)x,(float)y,620,3,0xFFD9BE7F);
-	Text(g_font,x+24,y+18,570,"KHA-OS  |  MISL MOTION LE",0xFFD9BE7F);
-	Text(g_font,x+24,y+52,570,"Escolhe um grupo. Desativado oculta os controlos do grupo.",0xFFEDE7D6);
-	MislMotionSettings s; GetSettings(s);
+	const bool isOpen=KhaosMenuOpen();
+	if(!g_callbackLogged) {
+		_MESSAGE("KHA-OS API: first RenderFrame callback (open=%d hosted=%d hwnd=%p device=%p size=%dx%d)",isOpen?1:0,InterlockedCompareExchange(&g_hosted,0,0),hwnd,device,width,height);
+		g_callbackLogged=true;
+	}
+	if(!isOpen) return;
+	if(!g_openFrameLogged) { _MESSAGE("KHA-OS API: first open RenderFrame (hosted=%d hwnd=%p device=%p size=%dx%d)",InterlockedCompareExchange(&g_hosted,0,0),hwnd,device,width,height); g_openFrameLogged=true; }
+	if(!device) { if(!g_noDeviceLogged) { _MESSAGE("KHA-OS menu: open but host supplied a null Direct3D device"); g_noDeviceLogged=true; } return; }
+	if(width<600 || height<460) { if(!g_smallViewportLogged) { _MESSAGE("KHA-OS menu: viewport too small for panel (%dx%d; need at least 600x460)",width,height); g_smallViewportLogged=true; } return; }
+	UiLock lock;
+	if(!KhaosMenuOpen()) return;
+	IDirect3DDevice9 *d=(IDirect3DDevice9*)device;
+	if(g_device!=d) { if(g_atlas){g_atlas->Release();g_atlas=NULL;} g_device=d; }
+	if(!g_atlas && !BuildAtlas(d)) {
+		if(!g_atlasFailedLogged) { _MESSAGE("KHA-OS menu: GDI font atlas creation failed; panel drawing unavailable"); g_atlasFailedLogged=true; }
+		return;
+	}
+	if(!g_atlasBuiltLogged) { _MESSAGE("KHA-OS menu: font atlas built"); g_atlasBuiltLogged=true; }
+	IDirect3DStateBlock9 *state=NULL;
+	const HRESULT stateResult=d->CreateStateBlock(D3DSBT_ALL,&state);
+	if(FAILED(stateResult) || !state) {
+		if(!g_drawFailedLogged) { _MESSAGE("KHA-OS menu: state capture failed (0x%08X)",(unsigned)stateResult); g_drawFailedLogged=true; }
+		return;
+	}
+	const HRESULT captureResult=state->Capture();
+	if(FAILED(captureResult)) {
+		if(!g_drawFailedLogged) { _MESSAGE("KHA-OS menu: state capture failed (0x%08X)",(unsigned)captureResult); g_drawFailedLogged=true; }
+		state->Release(); return;
+	}
+	g_width=width; g_height=height; g_vertices.clear(); g_vertices.reserve(5000);
+	const int x=width/2-300, y=height/2-230;
+	AddRect((float)x,(float)y,600,460,0xF0182029); AddRect((float)x,(float)y,600,3,0xFFD9BE7F);
+	AddText((float)x+22,(float)y+13,550,0xFFD9BE7F,"KHA-OS | MISL MOTION LE",21);
+	AddText((float)x+22,(float)y+39,550,0xFFEDE7D6,"Escolha um grupo. Desativado oculta os ajustes.",18);
+	MislMotionSettings s; MislMotionGetSettings(&s);
 	for(int i=0;i<kMislGroupCount;++i) {
-		int rowY=y+90+i*43; Box(d,(float)(x+20),(float)rowY,580,36,i==g_group?0xFF344657:0xFF252E38);
-		Text(g_font,x+32,rowY+7,550,g_groups[i],s.enabled[i]?0xFFEDE7D6:0xFF9AA3AD);
-		Text(g_font,x+540,rowY+7,48,s.enabled[i]?"ON":"OFF",s.enabled[i]?0xFF8FD18F:0xFFE58A8A);
+		const int rowY=y+76+i*38;
+		AddRect((float)(x+18),(float)rowY,564,33,i==g_group?0xFF344657:0xFF252E38);
+		AddText((float)x+30,(float)rowY+6,450,s.enabled[i]?0xFFEDE7D6:0xFF9AA3AD,g_groups[i],18);
+		AddText((float)x+520,(float)rowY+6,48,s.enabled[i]?0xFF8FD18F:0xFFE58A8A,s.enabled[i]?"ON":"OFF",18);
 	}
 	if(s.enabled[g_group]) {
-		int py=y+274;
-		Text(g_font,x+26,py,250,"FASE",0xFF9AA3AD); Text(g_font,x+220,py,180,"VELOCIDADE",0xFF9AA3AD); Text(g_font,x+420,py,170,"DURACAO",0xFF9AA3AD);
+		const int py=y+234;
+		AddText((float)x+24,(float)py,160,0xFF9AA3AD,"FASE",15);
+		AddText((float)x+205,(float)py,170,0xFF9AA3AD,"VELOCIDADE",15);
+		AddText((float)x+405,(float)py,160,0xFF9AA3AD,"DURACAO",15);
 		for(int p=0;p<kMislPhaseCount;++p) {
-			int rowY=py+25+p*34; if(p==g_phase) Box(d,(float)(x+20),(float)rowY,580,31,0xFF344657);
-			Text(g_font,x+28,rowY+5,180,g_phases[p],0xFFEDE7D6);
-			char value[80]; _snprintf_s(value,sizeof(value),_TRUNCATE,"-  %.2fx  +",s.speed[g_group][p]); Text(g_font,x+220,rowY+5,190,value,0xFFEDE7D6);
-			if(s.duration[g_group][p]<=0.001f) strcpy_s(value,"-  clip default  +"); else _snprintf_s(value,sizeof(value),_TRUNCATE,"-  %.2fs  +",s.duration[g_group][p]);
-			Text(g_font,x+420,rowY+5,180,value,0xFFEDE7D6);
+			const int rowY=py+23+p*29;
+			if(p==g_phase) AddRect((float)(x+18),(float)rowY,564,27,0xFF344657);
+			AddText((float)x+26,(float)rowY+4,165,0xFFEDE7D6,g_phases[p],17);
+			char value[64]; _snprintf_s(value,sizeof(value),_TRUNCATE,"- %.2fx +",s.speed[g_group][p]); AddText((float)x+205,(float)rowY+4,165,0xFFEDE7D6,value,17);
+			if(s.duration[g_group][p]<=0.001f) strcpy_s(value,"- clip default +"); else _snprintf_s(value,sizeof(value),_TRUNCATE,"- %.2fs +",s.duration[g_group][p]);
+			AddText((float)x+405,(float)rowY+4,160,0xFFEDE7D6,value,17);
 		}
-		Text(g_font,x+26,py+170,570,"Clique em -/+ para alterar velocidade ou duracao.",0xFF9AA3AD);
-		const char * limitation = g_group==kMislIdle ? "Parado/viradas: animacoes ainda nao ligadas." :
-			(g_group==kMislSprint ? "Sprint usa clips de Correr; valores sao separados." : "Paragem/transicao guardadas; animacoes nao ligadas.");
-		Text(g_font,x+26,py+196,570,limitation,0xFFE58A8A);
+		const char * limitation=g_group==kMislIdle ? "Idle/viradas sem clips; estes valores ficam guardados." :
+			(g_group==kMislSprint ? "Sprint: clips F/FL/FR; transicoes frontais disponiveis." : "Paragem ainda nao ligada; transicoes frontais para Sprint disponiveis.");
+		AddText((float)x+24,(float)y+386,550,0xFFE58A8A,limitation,15);
 	}
-	char smooth[96]; _snprintf_s(smooth,sizeof(smooth),_TRUNCATE,"Suavizacao da pose na direcao:  -   %.3fs   +",s.directionSmooth);
-	Text(g_font,x+26,y+438,570,smooth,0xFFD9BE7F);
-	Text(g_font,x+26,y+467,570,"Clique nos valores +/-; setas alteram valores; ESC fecha.",0xFF9AA3AD);
-	state->Apply(); state->Release();
+	char smooth[96]; _snprintf_s(smooth,sizeof(smooth),_TRUNCATE,"Crossfade de pose na direcao:  -  %.3fs  +",s.directionSmooth);
+	AddText((float)x+24,(float)y+410,550,0xFFD9BE7F,smooth,16);
+	AddText((float)x+24,(float)y+436,550,0xFF9AA3AD,"Clique nos valores +/-; setas alteram; ESC fecha.",15);
+	const HRESULT beginResult=d->BeginScene();
+	const bool began=SUCCEEDED(beginResult);
+	if(!began && !g_beginSceneLogged) { _MESSAGE("KHA-OS menu: BeginScene returned 0x%08X; drawing inside host scene",(unsigned)beginResult); g_beginSceneLogged=true; }
+	SetRenderStates(d,width,height);
+	if(!g_vertices.empty()) {
+		const HRESULT drawResult=d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,(UINT)(g_vertices.size()/3),g_vertices.data(),sizeof(Vertex));
+		if(FAILED(drawResult)) {
+			if(!g_drawFailedLogged) { _MESSAGE("KHA-OS menu: Direct3D draw failed (0x%08X)",(unsigned)drawResult); g_drawFailedLogged=true; }
+		} else {
+			if(!g_renderLogged) { _MESSAGE("KHA-OS menu: first frame drawn at %dx%d",width,height); g_renderLogged=true; }
+		}
+	}
+	if(began) d->EndScene();
+	const HRESULT restoreResult=state->Apply();
+	if(FAILED(restoreResult) && !g_drawFailedLogged) { _MESSAGE("KHA-OS menu: Direct3D state restore failed (0x%08X)",(unsigned)restoreResult); g_drawFailedLogged=true; }
+	state->Release();
 }
-extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *, unsigned int msg, uintptr_t wp, intptr_t lp)
+extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *hwnd,unsigned int msg,uintptr_t wp,intptr_t lp)
 {
 	if(!KhaosMenuOpen()) return false;
-	if(msg==0x0100 && wp==0x1B) { InterlockedExchange(&g_open,0); return true; }
-	if(msg==0x0100 && (wp==VK_LEFT || wp==VK_RIGHT)) { ChangeValue(false,wp==VK_LEFT?-1:1); return true; }
-	if(msg==0x0100 && (wp==VK_UP || wp==VK_DOWN)) { ChangeValue(true,wp==VK_UP?1:-1); return true; }
-	if(msg!=0x0201) return msg>=0x0200 && msg<=0x020E;
-	int mx=(int)(int16_t)(lp&0xFFFF), my=(int)(int16_t)((lp>>16)&0xFFFF), x=g_width/2-310, y=g_height/2-250;
-	if(mx<x || mx>x+620 || my<y || my>y+500) return true;
-	if(my>=y+90 && my<y+90+kMislGroupCount*43) {
-		int row=(my-(y+90))/43;
-		if(mx>x+520) { MislMotionSettings s; GetSettings(s); MislMotionSetGroupEnabled(row,!s.enabled[row]); }
+	UiLock lock;
+	if(!KhaosMenuOpen()) return false;
+	if(msg==WM_KEYDOWN && wp==VK_ESCAPE) { InterlockedExchange(&g_open,0); _MESSAGE("KHA-OS menu: closed by Escape"); return true; }
+	if(msg==WM_KEYDOWN && (wp==VK_LEFT || wp==VK_RIGHT)) { ChangeValue(false,wp==VK_LEFT?-1:1); return true; }
+	if(msg==WM_KEYDOWN && (wp==VK_UP || wp==VK_DOWN)) { ChangeValue(true,wp==VK_UP?1:-1); return true; }
+	if(msg<WM_MOUSEFIRST || msg>WM_MOUSELAST) return false;
+	if(msg!=WM_LBUTTONDOWN && msg!=WM_MOUSEMOVE) return true;
+	int mx=(int)(int16_t)(lp&0xFFFF), my=(int)(int16_t)((lp>>16)&0xFFFF);
+	RECT rc; if(hwnd && GetClientRect((HWND)hwnd,&rc) && rc.right>0 && rc.bottom>0 && g_width>0) { mx=(int)(mx*(float)g_width/rc.right); my=(int)(my*(float)g_height/rc.bottom); }
+	if(msg==WM_MOUSEMOVE) return true;
+	const int x=g_width/2-300,y=g_height/2-230;
+	if(mx<x || mx>x+600 || my<y || my>y+460) return true;
+	if(my>=y+76 && my<y+76+kMislGroupCount*38) {
+		const int row=(my-(y+76))/38;
+		if(mx>x+500) { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionSetGroupEnabled(row,!s.enabled[row]); }
 		else g_group=row;
 		return true;
 	}
-	int py=y+274;
-	if(my>=py+25 && my<py+25+kMislPhaseCount*34) {
-		g_phase=(my-(py+25))/34;
-		if(mx>=x+190 && mx<x+390) ChangeValue(false,mx<x+300?-1:1);
-		else if(mx>=x+390) ChangeValue(true,mx<x+490?-1:1);
+	const int py=y+234;
+	if(my>=py+23 && my<py+23+kMislPhaseCount*29) {
+		g_phase=(my-(py+23))/29;
+		if(mx>=x+180 && mx<x+380) ChangeValue(false,mx<x+290?-1:1);
+		else if(mx>=x+380) ChangeValue(true,mx<x+475?-1:1);
 		return true;
 	}
-	if(my>=y+430 && my<=y+460) { ChangeSmooth(mx<x+310?-1:1); return true; }
-	if(my<y+70 || my>y+440) InterlockedExchange(&g_open,0);
+	if(my>=y+405 && my<=y+433) { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionSetDirectionSmooth(s.directionSmooth+(mx<x+300?-0.025f:0.025f)); return true; }
 	return true;
 }

@@ -8,9 +8,9 @@ When SKSE sends `DataLoaded`, the plugin starts a background read-only inspectio
 
 `Data\SKSE\Plugins\MISMotionMatching.misl`
 
-It reads the MISL v1 container and loads neutral walk/run start and loop clips for eight directions. It decodes AUXQ/OUTQ/OUTT to the LE 99-bone pose and applies the selected pose to the player skeleton. The KHA-OS v2 panel controls four groups (Idle, Walk, Run, Sprint), phase playback speed/duration, and direction crossfade. The `.misl` file is not included in this repository; install the separate MISL resource in the test profile.
+It reads the MISL v1 container and loads neutral walk/run start and loop clips for eight directions, plus available sprint clips and forward gait transitions. It decodes AUXQ/OUTQ/OUTT to the LE 99-bone pose and applies the selected pose to the player skeleton. The KHA-OS v2 panel controls four groups (Idle, Walk, Run, Sprint), phase playback speed/duration, and direction crossfade. The `.misl` file is not included in this repository; install the separate MISL resource in the test profile.
 
-The panel is opened from KHA-OS. Groups default to enabled. Walk/Run Start and Loop settings affect playback; Sprint currently reuses Run clips. Idle/turns and Stop/Transition settings are saved but do not affect playback until those clips/states are implemented. The smoothing control crossfades skeleton poses; it does not change actor yaw controlled by COEUS/TDM. Settings are stored at `Documents\My Games\Skyrim\SKSE\MISLMotionLE.ini`.
+The panel is opened from KHA-OS. Groups default to enabled. Walk/Run/Sprint Start and Loop settings affect playback. Sprint requires Shift plus Skyrim's sprint flag, uses available forward/forward-diagonal MISL Sprint clips, and falls back to Run clips in unsupported directions. The sprint flag alone cannot switch a normal Run into Sprint. Forward Walk/Run-to-Sprint transition clips are also used. Idle/turns and Stop settings are saved but do not affect playback until those states are implemented. The smoothing control crossfades skeleton poses; it does not change actor yaw controlled by COEUS/TDM. No INI is packaged: built-in defaults are used until a setting is changed in the menu, then the file is written to `Documents\My Games\Skyrim\SKSE\MISLMotionLE.ini`.
 
 When FreeRun LE is installed, the plugin reads the graph variable `SkyParkourSliding` and releases its pose while FreeRun controls a slide. The log also reports the player skeleton's core pelvis/spine/leg entry and scene-node bindings. **82/99 bound bones is the expected maximum for this rig**: 17 engine-owned entries are deliberately excluded.
 
@@ -20,11 +20,11 @@ Log:
 
 `Documents\My Games\Skyrim\SKSE\MISLMotionLE.log`
 
-During play, look for `MISL state`, `MISL handoff` and `pose:` lines. The handoff should report `FreeRun.SkyParkourSliding=read/1` during a slide. The `pose:` line reports how many pose passes the scene update applied and whether the engine overwrote them afterward.
+During play, look for `MISL state`, `MISL handoff` and `pose:` lines. The handoff should report `FreeRun.SkyParkourSliding=read/1` during a slide. The `pose:` line reports how many pose passes the scene update applied and whether the engine overwrote them afterward. For KHA-OS, the log now records each stage from API query and host attach through the first open render frame and successful Direct3D draw, so a blank panel can be traced to the callback, viewport, atlas, or draw call.
 
 The current diagnostic build writes one `MISL retarget probe:` line per core bone the first time a pose is applied. Each line records the live LE transform at that moment, the MISL reference rest transform, and the sampled animation transform. For a useful capture, load a normal third-person save, stand still briefly, move forward for a moment, then stop. Share the resulting log together with whether the pose looked wrong while standing, moving, or both.
 
-The LE flag masks now distinguish walking (`0x80`) from running (`0x40`). The test log had `flags=000000A6`, which contains both forward and right according to the current mapping; until the LE movement vector is read, forward/back take priority over lateral flags, so a forward input uses the forward clip. Diagonal clips are temporarily deferred. When directional input ends, the pose fades to the vanilla animation graph; catalog stop clips are disabled because they last several seconds and this phase does not yet measure actor velocity to synchronize them.
+The LE flag masks distinguish walking (`0x80`) from running (`0x40`): the plugin maps each flag directly to its matching MISL group, gives Running priority if both are set, and uses Walk if neither is set. Sprint requires Shift plus Skyrim's sprint flag and uses the available forward/forward-diagonal MISL Sprint clips; unsupported directions fall back to Run. When directional input ends, the pose fades to the vanilla animation graph; catalog stop clips are disabled because this phase does not yet measure actor velocity to synchronize them.
 
 ## Build in GitHub Actions
 
@@ -39,7 +39,7 @@ The workflow fetches the SKSE 1.7.3 source and builds the DLL as Win32. The anim
 ## Current limits and next stages
 
 1. Validate the menu controls, directional starts/loops and crossfade in game.
-2. Add idle/turn clips and velocity-aware stops/transitions, then separate sprint clips.
+2. Add idle/turn clips and velocity-aware stops/transitions; expand sprint coverage where matching clips exist.
 3. Only after validating the ground phase, consider jump/fall/landing.
 4. Consider LE environment reads for hurdle/vault only in a later, separately profiled phase.
 

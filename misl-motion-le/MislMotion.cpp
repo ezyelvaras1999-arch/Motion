@@ -23,10 +23,11 @@
 namespace
 {
 	using Json = nlohmann::json;
-	enum { kGaits = 2, kKinds = 3, kDirs = 8, kBones = 99, kFloatsPerBone = 10 };
+	enum { kGaits = 3, kKinds = 3, kDirs = 8, kBones = 99, kFloatsPerBone = 10 };
 	enum Kind { kStart, kLoop, kStop };
 	enum Direction { kForward, kForwardLeft, kForwardRight, kBack, kBackLeft, kBackRight, kLeft, kRight };
-	enum PlayerPhase { kPhaseIdle, kPhaseStart, kPhaseLoop, kPhaseStop };
+	enum PlayerPhase { kPhaseIdle, kPhaseStart, kPhaseLoop, kPhaseStop, kPhaseTransition };
+	enum { kTransitionKind = 3, kTransRunToSprint = 0, kTransWalkToSprint = 1, kTransSprintToRun = 2, kTransitionCount = 3 };
 
 	struct Section { char tag[5]; uint64_t offset, length; };
 	struct MotionClip
@@ -40,7 +41,10 @@ namespace
 	};
 
 	MotionClip g_clips[kGaits][kKinds][kDirs];
+	MotionClip g_transitions[kTransitionCount];
 	volatile LONG g_ready = 0;
+	volatile LONG g_sprintClipsReady = 0;
+	volatile LONG g_shiftHeld = 0;
 	MislMotionSettings g_settings = {};
 	volatile LONG g_settingsLock = 0;
 	volatile LONG g_settingsInitialized = 0;
@@ -48,6 +52,7 @@ namespace
 	float g_pose[kBones * kFloatsPerBone];
 	PlayerPhase g_phase = kPhaseIdle;
 	int g_activeGait = -1, g_activeDir = -1, g_activeKind = -1;
+	int g_activeTransition = -1;
 	DWORD g_phaseStart = 0;
 	int g_poseKey = 0;
 	typedef int (__cdecl * FreeClimbStateFn)();
@@ -70,6 +75,7 @@ namespace
 			case kPhaseStart: return "start";
 			case kPhaseLoop: return "loop";
 			case kPhaseStop: return "stop";
+			case kPhaseTransition: return "transition";
 			default: return "idle";
 		}
 	}
@@ -106,10 +112,14 @@ namespace
 		if(now - g_lastMotionDiagnostic < 1000) return;
 		g_lastMotionDiagnostic = now;
 		const char * clip = "-";
-		if(g_activeGait >= 0 && g_activeGait < kGaits && g_activeKind >= 0 && g_activeKind < kKinds && g_activeDir >= 0 && g_activeDir < kDirs)
+		const char * effectiveGait = g_activeGait == 0 ? "walk" : (g_activeGait == 1 ? "run" : (g_activeGait == 2 ? "sprint" : "none"));
+		if(g_phase == kPhaseTransition && g_activeTransition >= 0 && g_activeTransition < kTransitionCount)
+			clip = g_transitions[g_activeTransition].id.c_str();
+		else if(g_activeGait >= 0 && g_activeGait < kGaits && g_activeKind >= 0 && g_activeKind < kKinds && g_activeDir >= 0 && g_activeDir < kDirs)
 			clip = g_clips[g_activeGait][g_activeKind][g_activeDir].id.c_str();
-		_MESSAGE("MISL state: flags=%08X eligible=%d FreeRun.SkyParkourSliding=%s/%d handoff=%s phase=%s gait=%d dir=%d clip=%s poseRequested=%d sceneMode=%d",
-			flags, eligible ? 1 : 0, graphVariableFound ? "read" : "unavailable", sliding ? 1 : 0,
+		_MESSAGE("MISL state: flags=%08X runBit=%d walkBit=%d sprintBit=%d shift=%d effective=%s eligible=%d FreeRun.SkyParkourSliding=%s/%d handoff=%s phase=%s gait=%d dir=%d clip=%s poseRequested=%d sceneMode=%d",
+			flags, (flags & Engine::kFlag1_Running) ? 1 : 0, (flags & Engine::kFlag1_Walking) ? 1 : 0, (flags & Engine::kFlag1_Sprinting) ? 1 : 0, InterlockedCompareExchange(&g_shiftHeld,0,0), effectiveGait,
+			eligible ? 1 : 0, graphVariableFound ? "read" : "unavailable", sliding ? 1 : 0,
 			handoff, PhaseName(g_phase), g_activeGait, g_activeDir, clip, SceneHooksPoseRequested() ? 1 : 0, SceneHooksPoseMode());
 	}
 
@@ -324,7 +334,7 @@ namespace
 		const std::vector<int> & outputIndices, const std::vector<int> & outputPos, const std::vector<int> & auxPos,
 		const Section & aux, const Section & outq, const Section & outt, int gait, int kind, int dir)
 	{
-		const char * gaitName = gait == 0 ? "walk" : "run";
+		const char * gaitName = gait == 0 ? "walk" : (gait == 1 ? "run" : "sprint");
 		const char * roleName = kind == kStart ? "start" : (kind == kLoop ? "loop" : "stop");
 		std::string id = std::string("gasp_neutral_") + gaitName + "_" + roleName + "_" + DirToken(dir);
 		if(kind != kLoop) id += "_lfoot";
@@ -334,6 +344,16 @@ namespace
 		if(!found) return false;
 		return DecodeClip(file, *found, bones, canonicalSource, outputIndices, outputPos, auxPos,
 			aux, outq, outt, id.c_str(), kind == kLoop, &g_clips[gait][kind][dir]);
+	}
+
+	bool LoadTransition(HANDLE file, const Json & catalog, const Json & bones, const std::vector<int> & canonicalSource,
+		const std::vector<int> & outputIndices, const std::vector<int> & outputPos, const std::vector<int> & auxPos,
+		const Section & aux, const Section & outq, const Section & outt, const char * id, MotionClip * out)
+	{
+		const Json * found = FindClip(catalog["clips"], id);
+		if(!found) return false;
+		return DecodeClip(file, *found, bones, canonicalSource, outputIndices, outputPos, auxPos,
+			aux, outq, outt, id, false, out);
 	}
 
 	void LockSettings() { while(InterlockedExchange(&g_settingsLock, 1)) Sleep(0); }
@@ -366,10 +386,19 @@ namespace
 				g_settings.speed[g][p] = (float)GetPrivateProfileIntA(groups[g], key, 100, g_settingsPath) / 100.0f;
 				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sDurationMs", phases[p]);
 				g_settings.duration[g][p] = (float)GetPrivateProfileIntA(groups[g], key, (int)(g_settings.duration[g][p] * 1000.0f), g_settingsPath) / 1000.0f;
+				// Reject accidental tiny overrides (for example 50 ms from an early broken UI); zero means use MISL timing.
+				if(g_settings.duration[g][p] > 0.0f && g_settings.duration[g][p] < 0.5f) {
+					_MESSAGE("settings: ignored %s.%sDurationMs below 500 ms; using clip timing", groups[g], phases[p]);
+					g_settings.duration[g][p] = 0.0f;
+				}
 			}
 		}
 		g_settings.directionSmooth = (float)GetPrivateProfileIntA("Direction", "SmoothMs", 180, g_settingsPath) / 1000.0f;
-		_MESSAGE("settings: loaded from %s", g_settingsPath);
+		const DWORD iniAttributes=GetFileAttributesA(g_settingsPath);
+		if(iniAttributes==INVALID_FILE_ATTRIBUTES)
+			_MESSAGE("settings: INI not found; using built-in defaults (the file is not bundled and is written after the first menu change): %s",g_settingsPath);
+		else
+			_MESSAGE("settings: loaded existing INI: %s",g_settingsPath);
 		(void)path;
 		UnlockSettings();
 	}
@@ -464,7 +493,7 @@ bool MislMotionLoadGround(const char * path, char * error, size_t errorCapacity)
 	if(!ReadAt(file, metaSection->offset, jsonBytes.data(), (DWORD)metaSection->length))
 		{ CloseHandle(file); ErrorText(error, errorCapacity, "could not read MISL catalog"); return false; }
 
-	unsigned loaded = 0, loadedLoops = 0;
+	unsigned loaded = 0, loadedLoops = 0, loadedSprintLoops = 0, loadedTransitions = 0;
 	try
 	{
 		const Json catalog = Json::parse(jsonBytes.begin(), jsonBytes.end());
@@ -486,14 +515,23 @@ bool MislMotionLoadGround(const char * path, char * error, size_t errorCapacity)
 		if(aux->length != sampleCount * 904 || outq->length != sampleCount * 104 || outt->length != sampleCount * 156)
 			throw std::runtime_error("pose section widths changed");
 		for(int gait = 0; gait < kGaits; ++gait)
-			for(int dir = 0; dir < kDirs; ++dir)
+			for(int dir = 0; dir < (gait == 2 ? 3 : kDirs); ++dir)
 				for(int kind = 0; kind < kStop; ++kind) // stop clips stay unloaded until velocity-aware timing exists.
 					if(LoadOne(file, catalog, bones, canonicalSource, outputIndices, outputPos, auxPos, *aux, *outq, *outt, gait, kind, dir))
 					{
 						++loaded;
 						if(kind == kLoop) ++loadedLoops;
+						if(gait == 2 && kind == kLoop) ++loadedSprintLoops;
 					}
 		if(loadedLoops < 16) throw std::runtime_error("not all 16 walk/run directional loops could be decoded");
+		InterlockedExchange(&g_sprintClipsReady, loadedSprintLoops >= 3 ? 1 : 0);
+		const char * transitionIds[kTransitionCount] = {
+			"gasp_neutral_transition_run_to_sprint_lfoot",
+			"gasp_neutral_transition_walk_to_sprint_lfoot",
+			"gasp_neutral_transition_sprint_to_run_lfoot"
+		};
+		for(int t = 0; t < kTransitionCount; ++t)
+			if(LoadTransition(file, catalog, bones, canonicalSource, outputIndices, outputPos, auxPos, *aux, *outq, *outt, transitionIds[t], &g_transitions[t])) ++loadedTransitions;
 	}
 	catch(const std::exception & e)
 	{
@@ -505,7 +543,7 @@ bool MislMotionLoadGround(const char * path, char * error, size_t errorCapacity)
 	}
 	CloseHandle(file);
 	InterlockedExchange(&g_ready, 1);
-	_MESSAGE("MISL ground: decoded %u selected walk/run start-loop clips; stop clips, jumps, vaults and environment data are not loaded", loaded);
+	_MESSAGE("MISL ground: decoded %u walk/run/sprint start-loop clips (%u sprint loops), %u gait transitions; stops, jumps, vaults and environment data are not loaded", loaded, loadedSprintLoops, loadedTransitions);
 	return true;
 }
 
@@ -525,7 +563,7 @@ void MislMotionTick()
 		if(!g_wasFreeRunSliding) _MESSAGE("MISL handoff: FreeRun SkyParkourSliding is active; releasing MISL pose to the animation graph");
 		g_wasFreeRunSliding = true;
 		SceneHooksSetPose(false, NULL, 0, 0.0f);
-		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1;
+		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1; g_activeTransition = -1;
 		LogMotionDiagnostic(flags, eligible, slideVariableFound, true, "FreeRun-slide");
 		return;
 	}
@@ -538,7 +576,7 @@ void MislMotionTick()
 	{
 		LogInteropYield(false, NULL);
 		if(g_phase != kPhaseIdle) SceneHooksSetPose(false, NULL, 0, 0.0f);
-		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1;
+		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1; g_activeTransition = -1;
 		LogMotionDiagnostic(flags, false, slideVariableFound, false);
 		return;
 	}
@@ -547,14 +585,23 @@ void MislMotionTick()
 	{
 		LogInteropYield(true, handoffReason);
 		if(g_phase != kPhaseIdle) SceneHooksSetPose(false, NULL, 0, 0.0f);
-		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1;
+		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1; g_activeTransition = -1;
 		LogMotionDiagnostic(flags, true, slideVariableFound, false, handoffReason);
 		return;
 	}
 	LogInteropYield(false, NULL);
 	const int direction = GetDirection(flags);
-	const int group = (flags & Engine::kFlag1_Sprinting) ? kMislSprint : ((flags & Engine::kFlag1_Walking) ? kMislWalk : kMislRun);
-	const int gait = group == kMislWalk ? 0 : 1; // sprint uses the run-family clips with independent playback settings.
+	// Use Skyrim's gait flags directly: Walking selects the Walk clips and Running selects
+	// the Run clips. Do not infer one state by inverting the other; Skyrim may set neither.
+	const bool runMode = (flags & Engine::kFlag1_Running) != 0;
+	const bool shiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+	InterlockedExchange(&g_shiftHeld, shiftHeld ? 1 : 0);
+	const bool sprintActive = shiftHeld && (flags & Engine::kFlag1_Sprinting) && InterlockedCompareExchange(&g_sprintClipsReady,0,0);
+	int group = sprintActive ? kMislSprint : (runMode ? kMislRun : kMislWalk);
+	int gait = group == kMislWalk ? 0 : (group == kMislRun ? 1 : 2);
+	// The current MISL resource has sprint loops only for forward and forward diagonals.
+	// Missing sprint directions use the Run clips, with Run timing, instead of speeding them up.
+	if(gait == 2 && direction > kForwardRight) { group = kMislRun; gait = 1; }
 	const DWORD now = GetTickCount();
 	if(direction < 0 || !settings.enabled[group])
 	{
@@ -563,7 +610,7 @@ void MislMotionTick()
 		// input reaches zero creates extra in-place steps, so release to the
 		// engine animation graph with a short blend until velocity-aware stops exist.
 		if(g_phase != kPhaseIdle) SceneHooksSetPose(false, NULL, 0, 0.18f);
-		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1;
+		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1; g_activeTransition = -1;
 		LogMotionDiagnostic(flags, true, slideVariableFound, false);
 		return;
 	}
@@ -576,10 +623,35 @@ void MislMotionTick()
 	}
 	if(g_phase == kPhaseIdle || g_activeGait != gait || g_activeDir != direction)
 	{
+		const int previousGait = g_activeGait;
+		const bool gaitChanged = previousGait != gait;
+		int transition = -1;
+		if(gaitChanged && direction == kForward) {
+			if(previousGait == 1 && gait == 2) transition = kTransRunToSprint;
+			else if(previousGait == 0 && gait == 2) transition = kTransWalkToSprint;
+			else if(previousGait == 2 && (gait == 0 || gait == 1)) transition = kTransSprintToRun;
+		}
+		if(transition >= 0 && g_transitions[transition].frameCount) {
+			g_phase = kPhaseTransition; g_activeTransition = transition; g_activeKind = kTransitionKind;
+			g_phaseStart = now; ++g_poseKey;
+		} else {
 		MotionClip & start = g_clips[gait][kStart][direction];
-		if(g_phase == kPhaseIdle && start.frameCount) { g_phase = kPhaseStart; g_activeKind = kStart; g_phaseStart = now; ++g_poseKey; }
-		else { g_phase = kPhaseLoop; g_activeKind = kLoop; g_phaseStart = now; ++g_poseKey; }
+			const bool beginAuthoredStart = g_phase == kPhaseIdle || (gait == 2 && gaitChanged);
+			if(beginAuthoredStart && start.frameCount) { g_phase = kPhaseStart; g_activeKind = kStart; g_phaseStart = now; ++g_poseKey; }
+			else { g_phase = kPhaseLoop; g_activeKind = kLoop; g_phaseStart = now; ++g_poseKey; }
+			g_activeTransition = -1;
+		}
 		g_activeGait = gait; g_activeDir = direction;
+	}
+	if(g_phase == kPhaseTransition)
+	{
+		MotionClip & transition = g_transitions[g_activeTransition];
+		if(Sample(transition,g_phaseStart,g_pose,settings.speed[group][kMislTransition],settings.duration[group][kMislTransition])) {
+			SceneHooksSetPose(true,g_pose,g_poseKey,settings.directionSmooth);
+			LogMotionDiagnostic(flags,true,slideVariableFound,false);
+			return;
+		}
+		g_phase = kPhaseLoop; g_activeKind = kLoop; g_activeTransition = -1; g_phaseStart = now; ++g_poseKey;
 	}
 	if(g_phase == kPhaseStart)
 	{
@@ -610,7 +682,7 @@ void MislMotionSetPhase(int group, int phase, float speed, float duration)
 {
 	if(group < 0 || group >= kMislGroupCount || phase < 0 || phase >= kMislPhaseCount) return;
 	if(speed < 0.25f) speed = 0.25f; if(speed > 2.5f) speed = 2.5f;
-	if(duration < 0.0f) duration = 0.0f; if(duration > 10.0f) duration = 10.0f;
+	if(duration < 0.5f) duration = 0.0f; if(duration > 10.0f) duration = 10.0f;
 	LockSettings(); g_settings.speed[group][phase] = speed; g_settings.duration[group][phase] = duration; SaveSettings(); UnlockSettings();
 }
 

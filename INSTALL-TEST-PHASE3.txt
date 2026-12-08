@@ -13,10 +13,14 @@ Instalação
 4. Abre MISL Motion LE no menu KHA-OS. Os grupos começam ativos. Desativar um grupo oculta os respetivos ajustes.
 
 Menu e ajustes
-- Cada grupo mostra Inicio, Ciclo, Paragem e Transicao. Velocidade varia de 0.25x a 2.50x; duracao varia de 0 a 10 segundos. Zero mantém a duracao original do clip.
+- Cada grupo mostra Inicio, Ciclo, Paragem e Transicao. Velocidade varia de 0.25x a 2.50x; duracao varia de 0 a 10 segundos. Zero mantém a duracao original do clip; valores entre 0 e 0.5 segundos são descartados para impedir clips acelerados por engano.
 - A suavizacao varia de 0 a 1.5 segundos e controla o crossfade entre poses. Não altera diretamente o yaw/rotação do personagem que o COEUS/TDM controla.
 - As opções ficam em Documents\My Games\Skyrim\SKSE\MISLMotionLE.ini.
-- Nesta entrega, Inicio/Ciclo de Andar e Correr são aplicados. Sprint reutiliza os clips de Correr, com valores separados. Parado/viradas, Paragem e Transicao aparecem no menu e ficam guardados, mas aguardam clips e estados próprios no motor.
+- O INI não vem dentro do mod. Se ainda não alteraste uma opção no menu, o motor usa os valores padrão e não cria o arquivo. A primeira alteração no menu grava o INI nesse caminho; o log agora diferencia “arquivo não encontrado / usando padrões” de “INI existente”.
+- Nesta entrega, Inicio/Ciclo de Andar, Correr e Sprint têm ajustes separados. Sprint exige Shift e o bit Sprint do jogo; usa clips MISL próprios para frente e diagonais. Nas outras direcoes, usa Run até haver clips Sprint correspondentes. Há clips de transicao frontal Walk/Run↔Sprint; Paragem e Parado/viradas ainda aguardam suporte no motor.
+- Walk/Run segue os flags do jogo sem inversão: `walkBit=1` seleciona Walk e `runBit=1` seleciona Run. Se os dois vierem ativos, Running tem prioridade; se nenhum vier ativo, o código mantém Walk. O log inclui os bits e o grupo escolhido.
+- Se a configuração antiga tiver uma duração entre 0 e 0.5 s, ela é ignorada e o clip volta à duração MISL. O log regista essa correção.
+- Confirmação no log: ao mover em modo Run, procura `effective=run`; em modo Walk, `effective=walk`. Sprint só deve aparecer com Shift pressionado e flag Sprint ativo; em diagonais sem clip Sprint, o grupo volta a Run. O KHA-OS regista `query accepted`, `host attached`, `toggle callback`, `first open RenderFrame`, `font atlas built` e `first frame drawn`; uma dessas etapas ausente localiza onde o menu para. Falhas ao criar atlas, capturar estado Direct3D ou desenhar ficam registadas com o código do erro.
 - Para velocidade/duracao: clique no grupo, na fase e depois no valor (-/+). Setas esquerda/direita ajustam velocidade; cima/baixo ajustam duracao. ESC fecha.
 
 Primeiro teste recomendado
