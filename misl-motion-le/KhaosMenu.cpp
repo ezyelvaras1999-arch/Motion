@@ -17,7 +17,7 @@ struct Vertex { float x,y,z,rhw; DWORD color; float u,v; };
 volatile LONG g_open = 0;
 volatile LONG g_hosted = 0;
 int g_group = kMislWalk, g_phase = kMislStart;
-SRWLOCK g_uiLock = SRWLOCK_INIT;
+volatile LONG g_uiLock = 0;
 int g_width = 0, g_height = 0;
 IDirect3DDevice9 *g_device = NULL;
 IDirect3DTexture9 *g_atlas = NULL;
@@ -29,7 +29,8 @@ bool g_atlasBuiltLogged = false, g_beginSceneLogged = false;
 const char *g_groups[] = { "Parado / viradas", "Andar", "Correr", "Sprint" };
 const char *g_phases[] = { "Inicio", "Ciclo", "Paragem", "Transicao" };
 
-struct UiLock { UiLock() { AcquireSRWLockExclusive(&g_uiLock); } ~UiLock() { ReleaseSRWLockExclusive(&g_uiLock); } };
+// Keep compatibility with the older Windows SDK shipped in the Skyrim LE build chain.
+struct UiLock { UiLock() { while(InterlockedExchange(&g_uiLock,1)) Sleep(0); } ~UiLock() { InterlockedExchange(&g_uiLock,0); } };
 
 bool BuildAtlas(IDirect3DDevice9 *device)
 {

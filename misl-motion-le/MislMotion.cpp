@@ -358,6 +358,27 @@ namespace
 
 	void LockSettings() { while(InterlockedExchange(&g_settingsLock, 1)) Sleep(0); }
 	void UnlockSettings() { InterlockedExchange(&g_settingsLock, 0); }
+	bool IsRegularFile(const char * path)
+	{
+		const DWORD attributes=GetFileAttributesA(path);
+		return attributes!=INVALID_FILE_ATTRIBUTES && (attributes&FILE_ATTRIBUTE_DIRECTORY)==0;
+	}
+	bool BuildGameIniPath(char * out,size_t capacity)
+	{
+		char exePath[MAX_PATH]={0};
+		const DWORD length=GetModuleFileNameA(NULL,exePath,MAX_PATH);
+		if(!length || length>=MAX_PATH) return false;
+		char * slash=strrchr(exePath,'\\');
+		if(!slash) return false;
+		*slash=0;
+		return _snprintf_s(out,capacity,_TRUNCATE,"%s\\Data\\SKSE\\Plugins\\MISLMotionLE.ini",exePath)>=0;
+	}
+	bool BuildDocumentsIniPath(char * out,size_t capacity)
+	{
+		char docs[MAX_PATH]={0};
+		if(SHGetFolderPathA(NULL,CSIDL_MYDOCUMENTS,NULL,SHGFP_TYPE_CURRENT,docs)!=S_OK) return false;
+		return _snprintf_s(out,capacity,_TRUNCATE,"%s\\My Games\\Skyrim\\SKSE\\MISLMotionLE.ini",docs)>=0;
+	}
 	void SetDefaults()
 	{
 		for(int g = 0; g < kMislGroupCount; ++g) {
@@ -371,11 +392,15 @@ namespace
 	{
 		LockSettings();
 		SetDefaults();
-		char ini[MAX_PATH] = { 0 };
-		if(!SHGetFolderPathA(NULL, CSIDL_MYDOCUMENTS, NULL, SHGFP_TYPE_CURRENT, ini)) {
-			strcat_s(ini, "\\My Games\\Skyrim\\SKSE\\MISLMotionLE.ini");
-			strcpy_s(g_settingsPath, ini);
-		}
+		char gameIni[MAX_PATH]={0},documentsIni[MAX_PATH]={0};
+		const bool hasGamePath=BuildGameIniPath(gameIni,sizeof(gameIni));
+		const bool hasDocumentsPath=BuildDocumentsIniPath(documentsIni,sizeof(documentsIni));
+		// The packaged Data INI is the canonical profile config. Keep an existing
+		// Documents INI as a migration fallback for profiles without the packaged file.
+		if(hasGamePath && (IsRegularFile(gameIni) || !hasDocumentsPath || !IsRegularFile(documentsIni)))
+			strcpy_s(g_settingsPath,gameIni);
+		else if(hasDocumentsPath)
+			strcpy_s(g_settingsPath,documentsIni);
 		const char * groups[kMislGroupCount] = { "Idle", "Walk", "Run", "Sprint" };
 		const char * phases[kMislPhaseCount] = { "Start", "Loop", "Stop", "Transition" };
 		for(int g = 0; g < kMislGroupCount; ++g) {
@@ -394,9 +419,8 @@ namespace
 			}
 		}
 		g_settings.directionSmooth = (float)GetPrivateProfileIntA("Direction", "SmoothMs", 180, g_settingsPath) / 1000.0f;
-		const DWORD iniAttributes=GetFileAttributesA(g_settingsPath);
-		if(iniAttributes==INVALID_FILE_ATTRIBUTES)
-			_MESSAGE("settings: INI not found; using built-in defaults (the file is not bundled and is written after the first menu change): %s",g_settingsPath);
+		if(!IsRegularFile(g_settingsPath))
+			_MESSAGE("settings: INI not found; using built-in defaults (expected in Data\\SKSE\\Plugins and written after the first menu change): %s",g_settingsPath);
 		else
 			_MESSAGE("settings: loaded existing INI: %s",g_settingsPath);
 		(void)path;
