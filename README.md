@@ -2,13 +2,15 @@
 
 New, standalone SKSE plugin for Skyrim Legendary Edition (1.9.32.0 / SKSE 1.7.3). The plugin reads `MISMotionMatching.misl` directly. It does not load or call the MISLocomotion SE DLL. FreeClimb LE supplied the separately licensed skeleton-pose hook code and LE layout reference; the plugin has no required FreeClimb runtime dependency.
 
-## Current phase: ground locomotion prototype
+## Current phase: KHA-OS controls and ground locomotion
 
 When SKSE sends `DataLoaded`, the plugin starts a background read-only inspection of:
 
 `Data\SKSE\Plugins\MISMotionMatching.misl`
 
-It reads the MISL v1 container and loads neutral walk/run start and loop clips for eight directions. It decodes AUXQ/OUTQ/OUTT to the LE 99-bone pose and applies the selected pose to the player skeleton. It does not load FEAT, jumps, vaults or environmental data. The `.misl` file is not included in this repository; install the separate MISL resource in the test profile.
+It reads the MISL v1 container and loads neutral walk/run start and loop clips for eight directions. It decodes AUXQ/OUTQ/OUTT to the LE 99-bone pose and applies the selected pose to the player skeleton. The KHA-OS v2 panel controls four groups (Idle, Walk, Run, Sprint), phase playback speed/duration, and direction crossfade. The `.misl` file is not included in this repository; install the separate MISL resource in the test profile.
+
+The panel is opened from KHA-OS. Groups default to enabled. Walk/Run Start and Loop settings affect playback; Sprint currently reuses Run clips. Idle/turns and Stop/Transition settings are saved but do not affect playback until those clips/states are implemented. The smoothing control crossfades skeleton poses; it does not change actor yaw controlled by COEUS/TDM. Settings are stored at `Documents\My Games\Skyrim\SKSE\MISLMotionLE.ini`.
 
 When FreeRun LE is installed, the plugin reads the graph variable `SkyParkourSliding` and releases its pose while FreeRun controls a slide. The log also reports the player skeleton's core pelvis/spine/leg entry and scene-node bindings. **82/99 bound bones is the expected maximum for this rig**: 17 engine-owned entries are deliberately excluded.
 
@@ -29,15 +31,15 @@ The LE flag masks now distinguish walking (`0x80`) from running (`0x40`). The te
 1. Keep this repository private for the experimental backport. The author replied “Of course” to the request to try; confirm release/redistribution separately before publishing animation-derived files.
 2. Upload these source files to a new repository.
 3. Open **Actions** → **Build MISLMotion LE (Skyrim LE Win32)** → **Run workflow**.
-4. Download the `MISLMotionLE-Phase2-LE` artifact. It contains `MISLMotionLE-Phase2-LE.zip` for MO2 plus `build.log` and `info.txt`.
+4. Download the `MISLMotionLE-Phase3-LE` artifact. It contains `MISLMotionLE-Phase3-LE.zip` for MO2 plus `build.log` and `info.txt`.
 5. In a separate Skyrim LE test profile, install the ZIP through MO2 and enable the separate MISL resource at the path above.
 
 The workflow fetches the SKSE 1.7.3 source and builds the DLL as Win32. The animation database stays outside GitHub.
 
 ## Current limits and next stages
 
-1. Validate direct ground playback in game: starts, directional walk/run loops and stops.
-2. Add dedicated pivots, gait transitions and speed/trajectory selection after the first visual test.
+1. Validate the menu controls, directional starts/loops and crossfade in game.
+2. Add idle/turn clips and velocity-aware stops/transitions, then separate sprint clips.
 3. Only after validating the ground phase, consider jump/fall/landing.
 4. Consider LE environment reads for hurdle/vault only in a later, separately profiled phase.
 

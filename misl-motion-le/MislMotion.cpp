@@ -11,6 +11,7 @@
 #include "external/nlohmann/json.hpp"
 
 #include <windows.h>
+#include <shlobj.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -40,6 +41,10 @@ namespace
 
 	MotionClip g_clips[kGaits][kKinds][kDirs];
 	volatile LONG g_ready = 0;
+	MislMotionSettings g_settings = {};
+	volatile LONG g_settingsLock = 0;
+	volatile LONG g_settingsInitialized = 0;
+	char g_settingsPath[MAX_PATH] = { 0 };
 	float g_pose[kBones * kFloatsPerBone];
 	PlayerPhase g_phase = kPhaseIdle;
 	int g_activeGait = -1, g_activeDir = -1, g_activeKind = -1;
@@ -331,10 +336,63 @@ namespace
 			aux, outq, outt, id.c_str(), kind == kLoop, &g_clips[gait][kind][dir]);
 	}
 
-	bool Sample(const MotionClip & clip, DWORD start, float * pose)
+	void LockSettings() { while(InterlockedExchange(&g_settingsLock, 1)) Sleep(0); }
+	void UnlockSettings() { InterlockedExchange(&g_settingsLock, 0); }
+	void SetDefaults()
+	{
+		for(int g = 0; g < kMislGroupCount; ++g) {
+			g_settings.enabled[g] = true;
+			for(int p = 0; p < kMislPhaseCount; ++p) { g_settings.speed[g][p] = 1.0f; g_settings.duration[g][p] = 0.0f; }
+		}
+		g_settings.directionSmooth = 0.18f;
+		InterlockedExchange(&g_settingsInitialized, 1);
+	}
+	void LoadSettings(const char * path)
+	{
+		LockSettings();
+		SetDefaults();
+		char ini[MAX_PATH] = { 0 };
+		if(!SHGetFolderPathA(NULL, CSIDL_MYDOCUMENTS, NULL, SHGFP_TYPE_CURRENT, ini)) {
+			strcat_s(ini, "\\My Games\\Skyrim\\SKSE\\MISLMotionLE.ini");
+			strcpy_s(g_settingsPath, ini);
+		}
+		const char * groups[kMislGroupCount] = { "Idle", "Walk", "Run", "Sprint" };
+		const char * phases[kMislPhaseCount] = { "Start", "Loop", "Stop", "Transition" };
+		for(int g = 0; g < kMislGroupCount; ++g) {
+			g_settings.enabled[g] = GetPrivateProfileIntA(groups[g], "Enabled", 1, g_settingsPath) != 0;
+			for(int p = 0; p < kMislPhaseCount; ++p) {
+				char key[64];
+				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sSpeed", phases[p]);
+				g_settings.speed[g][p] = (float)GetPrivateProfileIntA(groups[g], key, 100, g_settingsPath) / 100.0f;
+				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sDurationMs", phases[p]);
+				g_settings.duration[g][p] = (float)GetPrivateProfileIntA(groups[g], key, (int)(g_settings.duration[g][p] * 1000.0f), g_settingsPath) / 1000.0f;
+			}
+		}
+		g_settings.directionSmooth = (float)GetPrivateProfileIntA("Direction", "SmoothMs", 180, g_settingsPath) / 1000.0f;
+		_MESSAGE("settings: loaded from %s", g_settingsPath);
+		(void)path;
+		UnlockSettings();
+	}
+	void SaveSettings()
+	{
+		if(!g_settingsPath[0]) return;
+		const char * groups[kMislGroupCount] = { "Idle", "Walk", "Run", "Sprint" };
+		const char * phases[kMislPhaseCount] = { "Start", "Loop", "Stop", "Transition" };
+		char value[32], key[64];
+		for(int g = 0; g < kMislGroupCount; ++g) {
+			WritePrivateProfileStringA(groups[g], "Enabled", g_settings.enabled[g] ? "1" : "0", g_settingsPath);
+			for(int p = 0; p < kMislPhaseCount; ++p) {
+				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sSpeed", phases[p]); _snprintf_s(value, sizeof(value), _TRUNCATE, "%d", (int)(g_settings.speed[g][p] * 100.0f + 0.5f)); WritePrivateProfileStringA(groups[g], key, value, g_settingsPath);
+				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sDurationMs", phases[p]); _snprintf_s(value, sizeof(value), _TRUNCATE, "%d", (int)(g_settings.duration[g][p] * 1000.0f + 0.5f)); WritePrivateProfileStringA(groups[g], key, value, g_settingsPath);
+			}
+		}
+		_snprintf_s(value, sizeof(value), _TRUNCATE, "%d", (int)(g_settings.directionSmooth * 1000.0f + 0.5f)); WritePrivateProfileStringA("Direction", "SmoothMs", value, g_settingsPath);
+	}
+	bool Sample(const MotionClip & clip, DWORD start, float * pose, float speed = 1.0f, float duration = 0.0f)
 	{
 		if(!clip.frameCount || clip.poses.size() < (size_t)clip.frameCount * kBones * kFloatsPerBone) return false;
-		float frame = (float)(GetTickCount() - start) * 0.001f * clip.sampleRate;
+		const float cycleSeconds = duration > 0.001f ? duration : (float)(clip.frameCount - 1) / clip.sampleRate;
+		float frame = (float)(GetTickCount() - start) * 0.001f * (float)(clip.frameCount - 1) / cycleSeconds * speed;
 		const unsigned cycle = clip.frameCount - 1;
 		if(clip.loop) { if(!cycle) return false; frame = fmodf(frame, (float)cycle); }
 		else if(frame >= (float)cycle) return false;
@@ -385,6 +443,7 @@ namespace
 
 bool MislMotionLoadGround(const char * path, char * error, size_t errorCapacity)
 {
+	LoadSettings(path);
 	if(error && errorCapacity) error[0] = 0;
 	if(!path) { ErrorText(error, errorCapacity, "invalid MISL path"); return false; }
 	MislInspectReport report = {};
@@ -453,6 +512,8 @@ bool MislMotionLoadGround(const char * path, char * error, size_t errorCapacity)
 void MislMotionTick()
 {
 	if(!InterlockedCompareExchange(&g_ready, 0, 0)) return;
+	MislMotionSettings settings;
+	LockSettings(); settings = g_settings; UnlockSettings();
 	Actor * player = Engine::Player();
 	const UInt32 flags = player ? Engine::ActorFlags1(player) : 0;
 	bool slideVariableFound = false;
@@ -492,9 +553,10 @@ void MislMotionTick()
 	}
 	LogInteropYield(false, NULL);
 	const int direction = GetDirection(flags);
-	const int gait = (flags & Engine::kFlag1_Walking) ? 0 : 1; // sprint currently shares the run family.
+	const int group = (flags & Engine::kFlag1_Sprinting) ? kMislSprint : ((flags & Engine::kFlag1_Walking) ? kMislWalk : kMislRun);
+	const int gait = group == kMislWalk ? 0 : 1; // sprint uses the run-family clips with independent playback settings.
 	const DWORD now = GetTickCount();
-	if(direction < 0)
+	if(direction < 0 || !settings.enabled[group])
 	{
 		// The catalog stop clips last several seconds, but this prototype has no
 		// measured actor velocity to synchronize them with. Playing them after
@@ -522,11 +584,38 @@ void MislMotionTick()
 	if(g_phase == kPhaseStart)
 	{
 		MotionClip & start = g_clips[g_activeGait][kStart][g_activeDir];
-		if(Sample(start, g_phaseStart, g_pose)) { SceneHooksSetPose(true, g_pose, g_poseKey, 0.18f); LogMotionDiagnostic(flags, true, slideVariableFound, false); return; }
+		if(Sample(start, g_phaseStart, g_pose, settings.speed[group][kMislStart], settings.duration[group][kMislStart])) { SceneHooksSetPose(true, g_pose, g_poseKey, settings.directionSmooth); LogMotionDiagnostic(flags, true, slideVariableFound, false); return; }
 		g_phase = kPhaseLoop; g_activeKind = kLoop; g_phaseStart = now; ++g_poseKey;
 	}
 	MotionClip & loop = g_clips[g_activeGait][kLoop][g_activeDir];
-	if(Sample(loop, g_phaseStart, g_pose)) SceneHooksSetPose(true, g_pose, g_poseKey, 0.18f);
-	else SceneHooksSetPose(false, NULL, 0, 0.18f);
+	if(Sample(loop, g_phaseStart, g_pose, settings.speed[group][kMislLoop], settings.duration[group][kMislLoop])) SceneHooksSetPose(true, g_pose, g_poseKey, settings.directionSmooth);
+	else SceneHooksSetPose(false, NULL, 0, settings.directionSmooth);
 	LogMotionDiagnostic(flags, true, slideVariableFound, false);
+}
+
+void MislMotionGetSettings(MislMotionSettings * settings)
+{
+	if(!settings) return;
+	if(!InterlockedCompareExchange(&g_settingsInitialized,0,0)) { LockSettings(); if(!g_settingsInitialized) SetDefaults(); UnlockSettings(); }
+	LockSettings(); *settings = g_settings; UnlockSettings();
+}
+
+void MislMotionSetGroupEnabled(int group, bool enabled)
+{
+	if(group < 0 || group >= kMislGroupCount) return;
+	LockSettings(); g_settings.enabled[group] = enabled; SaveSettings(); UnlockSettings();
+}
+
+void MislMotionSetPhase(int group, int phase, float speed, float duration)
+{
+	if(group < 0 || group >= kMislGroupCount || phase < 0 || phase >= kMislPhaseCount) return;
+	if(speed < 0.25f) speed = 0.25f; if(speed > 2.5f) speed = 2.5f;
+	if(duration < 0.0f) duration = 0.0f; if(duration > 10.0f) duration = 10.0f;
+	LockSettings(); g_settings.speed[group][phase] = speed; g_settings.duration[group][phase] = duration; SaveSettings(); UnlockSettings();
+}
+
+void MislMotionSetDirectionSmooth(float seconds)
+{
+	if(seconds < 0.0f) seconds = 0.0f; if(seconds > 1.5f) seconds = 1.5f;
+	LockSettings(); g_settings.directionSmooth = seconds; SaveSettings(); UnlockSettings();
 }

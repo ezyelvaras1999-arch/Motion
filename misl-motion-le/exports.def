@@ -1,4 +1,10 @@
 LIBRARY "MISLMotionLE"
 EXPORTS
-SKSEPlugin_Query
-SKSEPlugin_Load
+SKSEPlugin_Query=_SKSEPlugin_Query
+SKSEPlugin_Load=_SKSEPlugin_Load
+KHAOS_Query=_KHAOS_Query
+KHAOS_SetHosted=_KHAOS_SetHosted
+KHAOS_ToggleMenu=_KHAOS_ToggleMenu
+KHAOS_IsMenuOpen=_KHAOS_IsMenuOpen
+KHAOS_RenderFrame=_KHAOS_RenderFrame
+KHAOS_ProcessWndProc=_KHAOS_ProcessWndProc
