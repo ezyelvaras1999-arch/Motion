@@ -382,7 +382,7 @@ namespace
 	void SetDefaults()
 	{
 		for(int g = 0; g < kMislGroupCount; ++g) {
-			g_settings.enabled[g] = true;
+			g_settings.enabled[g] = g != kMislWalk;
 			for(int p = 0; p < kMislPhaseCount; ++p) { g_settings.speed[g][p] = 1.0f; g_settings.duration[g][p] = 0.0f; }
 		}
 		g_settings.directionSmooth = 0.18f;
@@ -404,7 +404,7 @@ namespace
 		const char * groups[kMislGroupCount] = { "Idle", "Walk", "Run", "Sprint" };
 		const char * phases[kMislPhaseCount] = { "Start", "Loop", "Stop", "Transition" };
 		for(int g = 0; g < kMislGroupCount; ++g) {
-			g_settings.enabled[g] = GetPrivateProfileIntA(groups[g], "Enabled", 1, g_settingsPath) != 0;
+			g_settings.enabled[g] = GetPrivateProfileIntA(groups[g], "Enabled", g_settings.enabled[g] ? 1 : 0, g_settingsPath) != 0;
 			for(int p = 0; p < kMislPhaseCount; ++p) {
 				char key[64];
 				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sSpeed", phases[p]);
@@ -615,17 +615,22 @@ void MislMotionTick()
 	}
 	LogInteropYield(false, NULL);
 	const int direction = GetDirection(flags);
-	// Use Skyrim's gait flags directly: Walking selects the Walk clips and Running selects
-	// the Run clips. Do not infer one state by inverting the other; Skyrim may set neither.
-	const bool runMode = (flags & Engine::kFlag1_Running) != 0;
+	// User's Skyrim LE control model: WASD is MISL Run (jog), Shift+WASD is
+	// MISL Sprint. Do not select MISL Walk from Skyrim's Walking flag; that flag
+	// is commonly set for ordinary movement and was causing the group swap.
 	const bool shiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 	InterlockedExchange(&g_shiftHeld, shiftHeld ? 1 : 0);
-	const bool sprintActive = shiftHeld && (flags & Engine::kFlag1_Sprinting) && InterlockedCompareExchange(&g_sprintClipsReady,0,0);
-	int group = sprintActive ? kMislSprint : (runMode ? kMislRun : kMislWalk);
-	int gait = group == kMislWalk ? 0 : (group == kMislRun ? 1 : 2);
-	// The current MISL resource has sprint loops only for forward and forward diagonals.
-	// Missing sprint directions use the Run clips, with Run timing, instead of speeding them up.
-	if(gait == 2 && direction > kForwardRight) { group = kMislRun; gait = 1; }
+	int group = shiftHeld ? kMislSprint : kMislRun;
+	int gait = shiftHeld ? 2 : 1;
+	// This MISL currently has Sprint loops only for forward and forward diagonals.
+	// For other Shift directions release to Skyrim's graph; never substitute Walk/Run
+	// clips under a Sprint input, which looked like a gait blend to the player.
+	if(gait == 2 && direction >= 0 && (direction > kForwardRight || !g_clips[2][kLoop][direction].frameCount)) {
+		if(g_phase != kPhaseIdle) SceneHooksSetPose(false, NULL, 0, 0.12f);
+		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1; g_activeTransition = -1;
+		LogMotionDiagnostic(flags, true, slideVariableFound, false, "sprint-direction-unavailable");
+		return;
+	}
 	const DWORD now = GetTickCount();
 	if(direction < 0 || !settings.enabled[group])
 	{
@@ -714,4 +719,9 @@ void MislMotionSetDirectionSmooth(float seconds)
 {
 	if(seconds < 0.0f) seconds = 0.0f; if(seconds > 1.5f) seconds = 1.5f;
 	LockSettings(); g_settings.directionSmooth = seconds; SaveSettings(); UnlockSettings();
+}
+
+void MislMotionSaveSettings()
+{
+	LockSettings(); SaveSettings(); UnlockSettings();
 }

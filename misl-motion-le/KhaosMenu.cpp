@@ -16,9 +16,12 @@ const DWORD kFvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1;
 struct Vertex { float x,y,z,rhw; DWORD color; float u,v; };
 volatile LONG g_open = 0;
 volatile LONG g_hosted = 0;
-int g_group = kMislWalk, g_phase = kMislStart;
+int g_group = kMislRun, g_phase = kMislLoop;
 volatile LONG g_uiLock = 0;
 int g_width = 0, g_height = 0;
+int g_panelX = 0, g_panelY = 0, g_panelW = 600, g_panelH = 460;
+int g_dragDX = 0, g_dragDY = 0;
+bool g_positioned = false, g_dragging = false, g_resizing = false, g_savedFlash = false;
 IDirect3DDevice9 *g_device = NULL;
 IDirect3DTexture9 *g_atlas = NULL;
 float g_advance[128] = {};
@@ -26,7 +29,7 @@ std::vector<Vertex> g_vertices;
 bool g_atlasFailedLogged = false, g_renderLogged = false, g_drawFailedLogged = false;
 bool g_queryLogged = false, g_callbackLogged = false, g_openFrameLogged = false, g_noDeviceLogged = false, g_smallViewportLogged = false;
 bool g_atlasBuiltLogged = false, g_beginSceneLogged = false;
-const char *g_groups[] = { "Parado / viradas", "Andar", "Correr", "Sprint" };
+const char *g_groups[] = { "Parado / viradas", "Walk (nao aplicado)", "Run (trote / WASD)", "Sprint (Shift + WASD)" };
 const char *g_phases[] = { "Inicio", "Ciclo", "Paragem", "Transicao" };
 
 // Keep compatibility with the older Windows SDK shipped in the Skyrim LE build chain.
@@ -212,16 +215,21 @@ extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,
 		state->Release(); return;
 	}
 	g_width=width; g_height=height; g_vertices.clear(); g_vertices.reserve(5000);
-	const int x=width/2-300, y=height/2-230;
-	AddRect((float)x,(float)y,600,460,0xF0182029); AddRect((float)x,(float)y,600,3,0xFFD9BE7F);
-	AddText((float)x+22,(float)y+13,550,0xFFD9BE7F,"KHA-OS | MISL MOTION LE",21);
-	AddText((float)x+22,(float)y+39,550,0xFFEDE7D6,"Escolha um grupo. Desativado oculta os ajustes.",18);
+	if(!g_positioned) { g_panelX=(width-g_panelW)/2; g_panelY=(height-g_panelH)/2; g_positioned=true; }
+	if(g_panelW>width)g_panelW=width; if(g_panelH>height)g_panelH=height;
+	if(g_panelX+g_panelW>width) g_panelX=width-g_panelW; if(g_panelY+g_panelH>height) g_panelY=height-g_panelH;
+	if(g_panelX<0)g_panelX=0; if(g_panelY<0)g_panelY=0;
+	const int x=g_panelX, y=g_panelY, pw=g_panelW, ph=g_panelH;
+	AddRect((float)x,(float)y,(float)pw,(float)ph,0xF0182029); AddRect((float)x,(float)y,(float)pw,3,0xFFD9BE7F);
+	AddText((float)x+22,(float)y+13,(float)pw-80,0xFFD9BE7F,"KHA-OS | MISL MOTION LE",21);
+	AddRect((float)(x+pw-40),(float)y+8,30,28,0xFF573A3A); AddText((float)x+pw-33,(float)y+8,24,0xFFFFFFFF,"X",18);
+	AddText((float)x+22,(float)y+39,(float)pw-44,0xFFEDE7D6,"WASD usa Run (trote); Shift usa Sprint. Ciclos sem aceleracao automatica.",16);
 	MislMotionSettings s; MislMotionGetSettings(&s);
 	for(int i=0;i<kMislGroupCount;++i) {
 		const int rowY=y+76+i*38;
-		AddRect((float)(x+18),(float)rowY,564,33,i==g_group?0xFF344657:0xFF252E38);
+		AddRect((float)(x+18),(float)rowY,(float)(pw-36),33,i==g_group?0xFF344657:0xFF252E38);
 		AddText((float)x+30,(float)rowY+6,450,s.enabled[i]?0xFFEDE7D6:0xFF9AA3AD,g_groups[i],18);
-		AddText((float)x+520,(float)rowY+6,48,s.enabled[i]?0xFF8FD18F:0xFFE58A8A,s.enabled[i]?"ON":"OFF",18);
+		AddText((float)x+pw-62,(float)rowY+6,48,s.enabled[i]?0xFF8FD18F:0xFFE58A8A,s.enabled[i]?"ON":"OFF",18);
 	}
 	if(s.enabled[g_group]) {
 		const int py=y+234;
@@ -230,7 +238,7 @@ extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,
 		AddText((float)x+405,(float)py,160,0xFF9AA3AD,"DURACAO",15);
 		for(int p=0;p<kMislPhaseCount;++p) {
 			const int rowY=py+23+p*29;
-			if(p==g_phase) AddRect((float)(x+18),(float)rowY,564,27,0xFF344657);
+			if(p==g_phase) AddRect((float)(x+18),(float)rowY,(float)(pw-36),27,0xFF344657);
 			AddText((float)x+26,(float)rowY+4,165,0xFFEDE7D6,g_phases[p],17);
 			char value[64]; _snprintf_s(value,sizeof(value),_TRUNCATE,"- %.2fx +",s.speed[g_group][p]); AddText((float)x+205,(float)rowY+4,165,0xFFEDE7D6,value,17);
 			if(s.duration[g_group][p]<=0.001f) strcpy_s(value,"- clip default +"); else _snprintf_s(value,sizeof(value),_TRUNCATE,"- %.2fs +",s.duration[g_group][p]);
@@ -242,7 +250,9 @@ extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,
 	}
 	char smooth[96]; _snprintf_s(smooth,sizeof(smooth),_TRUNCATE,"Crossfade de pose na direcao:  -  %.3fs  +",s.directionSmooth);
 	AddText((float)x+24,(float)y+410,550,0xFFD9BE7F,smooth,16);
-	AddText((float)x+24,(float)y+436,550,0xFF9AA3AD,"Clique nos valores +/-; setas alteram; ESC fecha.",15);
+	AddText((float)x+24,(float)y+436,(float)pw-210,0xFF9AA3AD,"Clique nos valores +/-; setas alteram; arraste o topo; ESC fecha.",15);
+	AddRect((float)(x+pw-170),(float)(y+ph-39),92,27,0xFF31513D); AddText((float)x+pw-157,(float)(y+ph-36),75,0xFFFFFFFF,g_savedFlash?"Guardado":"Guardar",15);
+	AddRect((float)(x+pw-22),(float)(y+ph-22),18,18,0xFF9AA3AD);
 	const HRESULT beginResult=d->BeginScene();
 	const bool began=SUCCEEDED(beginResult);
 	if(!began && !g_beginSceneLogged) { _MESSAGE("KHA-OS menu: BeginScene returned 0x%08X; drawing inside host scene",(unsigned)beginResult); g_beginSceneLogged=true; }
@@ -268,16 +278,28 @@ extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *hwnd,unsigned i
 	if(msg==WM_KEYDOWN && wp==VK_ESCAPE) { InterlockedExchange(&g_open,0); _MESSAGE("KHA-OS menu: closed by Escape"); return true; }
 	if(msg==WM_KEYDOWN && (wp==VK_LEFT || wp==VK_RIGHT)) { ChangeValue(false,wp==VK_LEFT?-1:1); return true; }
 	if(msg==WM_KEYDOWN && (wp==VK_UP || wp==VK_DOWN)) { ChangeValue(true,wp==VK_UP?1:-1); return true; }
+	if(msg==WM_LBUTTONUP) { g_dragging=false; g_resizing=false; g_savedFlash=false; return true; }
 	if(msg<WM_MOUSEFIRST || msg>WM_MOUSELAST) return false;
 	if(msg!=WM_LBUTTONDOWN && msg!=WM_MOUSEMOVE) return true;
 	int mx=(int)(int16_t)(lp&0xFFFF), my=(int)(int16_t)((lp>>16)&0xFFFF);
 	RECT rc; if(hwnd && GetClientRect((HWND)hwnd,&rc) && rc.right>0 && rc.bottom>0 && g_width>0) { mx=(int)(mx*(float)g_width/rc.right); my=(int)(my*(float)g_height/rc.bottom); }
-	if(msg==WM_MOUSEMOVE) return true;
-	const int x=g_width/2-300,y=g_height/2-230;
-	if(mx<x || mx>x+600 || my<y || my>y+460) return true;
+	if(msg==WM_MOUSEMOVE) {
+		if(g_dragging && (wp&MK_LBUTTON)) { g_panelX=mx-g_dragDX; g_panelY=my-g_dragDY; if(g_panelX<0)g_panelX=0; if(g_panelY<0)g_panelY=0; if(g_panelX+g_panelW>g_width)g_panelX=g_width-g_panelW; if(g_panelY+g_panelH>g_height)g_panelY=g_height-g_panelH; }
+		else if(g_resizing && (wp&MK_LBUTTON)) { g_panelW=mx-g_panelX; g_panelH=my-g_panelY; if(g_panelW<600)g_panelW=600; if(g_panelH<460)g_panelH=460; if(g_panelX+g_panelW>g_width)g_panelW=g_width-g_panelX; if(g_panelY+g_panelH>g_height)g_panelH=g_height-g_panelY; }
+		else { g_dragging=false; g_resizing=false; }
+		return true;
+	}
+	const int x=g_panelX,y=g_panelY,pw=g_panelW,ph=g_panelH;
+	if(mx<x || mx>x+pw || my<y || my>y+ph) return true;
+	if(my<y+58) {
+		if(mx>=x+pw-44) { InterlockedExchange(&g_open,0); _MESSAGE("KHA-OS menu: closed by window button"); return true; }
+		g_dragging=true; g_resizing=false; g_dragDX=mx-x; g_dragDY=my-y; return true;
+	}
+	if(mx>=x+pw-25 && my>=y+ph-25) { g_resizing=true; g_dragging=false; return true; }
+	if(mx>=x+pw-180 && mx<=x+pw-70 && my>=y+ph-44 && my<=y+ph-8) { MislMotionSaveSettings(); g_savedFlash=true; _MESSAGE("KHA-OS menu: settings saved"); return true; }
 	if(my>=y+76 && my<y+76+kMislGroupCount*38) {
 		const int row=(my-(y+76))/38;
-		if(mx>x+500) { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionSetGroupEnabled(row,!s.enabled[row]); }
+		if(mx>x+pw-90) { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionSetGroupEnabled(row,!s.enabled[row]); }
 		else g_group=row;
 		return true;
 	}

@@ -22,4 +22,5 @@ void MislMotionGetSettings(MislMotionSettings * settings);
 void MislMotionSetGroupEnabled(int group, bool enabled);
 void MislMotionSetPhase(int group, int phase, float speed, float duration);
 void MislMotionSetDirectionSmooth(float seconds);
+void MislMotionSaveSettings();
 
