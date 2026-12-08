@@ -1,7 +1,0 @@
-MIT License notice for external/nlohmann/json.hpp
-
-Copyright (c) 2013-2022 Niels Lohmann
-
-See external/nlohmann/LICENSE.MIT for the full license text.
-
-Adapted FreeClimb LE SceneHooks/Engine/canonical skeleton components are GPL-3.0-only; copyright notices are retained in the source files. The full license is in misl-motion-le/FREECLIMB-GPL-3.0.txt.
