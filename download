@@ -1,0 +1,8 @@
+.vs/
+[Bb]in/
+[Oo]bj/
+out/
+build.log
+skse_src/
+skse_1_7_3.7z
+MISMotionMatching.misl

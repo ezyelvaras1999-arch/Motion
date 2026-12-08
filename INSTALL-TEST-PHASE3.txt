@@ -15,8 +15,7 @@ Instalação
 Menu e ajustes
 - Cada grupo mostra Inicio, Ciclo, Paragem e Transicao. Velocidade varia de 0.25x a 2.50x; duracao varia de 0 a 10 segundos. Zero mantém a duracao original do clip; valores entre 0 e 0.5 segundos são descartados para impedir clips acelerados por engano.
 - A suavizacao varia de 0 a 1.5 segundos e controla o crossfade entre poses. Não altera diretamente o yaw/rotação do personagem que o COEUS/TDM controla.
-- As opções ficam em Documents\My Games\Skyrim\SKSE\MISLMotionLE.ini.
-- O INI não vem dentro do mod. Se ainda não alteraste uma opção no menu, o motor usa os valores padrão e não cria o arquivo. A primeira alteração no menu grava o INI nesse caminho; o log agora diferencia “arquivo não encontrado / usando padrões” de “INI existente”.
+- O pacote instala `Data\SKSE\Plugins\MISLMotionLE.ini` com todos os grupos ativos e valores neutros. O KHA-OS lê e atualiza esse arquivo no perfil do MO2 (os arquivos alterados pelo jogo podem aparecer em Overwrite, conforme a configuração do perfil).
 - Nesta entrega, Inicio/Ciclo de Andar, Correr e Sprint têm ajustes separados. Sprint exige Shift e o bit Sprint do jogo; usa clips MISL próprios para frente e diagonais. Nas outras direcoes, usa Run até haver clips Sprint correspondentes. Há clips de transicao frontal Walk/Run↔Sprint; Paragem e Parado/viradas ainda aguardam suporte no motor.
 - Walk/Run segue os flags do jogo sem inversão: `walkBit=1` seleciona Walk e `runBit=1` seleciona Run. Se os dois vierem ativos, Running tem prioridade; se nenhum vier ativo, o código mantém Walk. O log inclui os bits e o grupo escolhido.
 - Se a configuração antiga tiver uma duração entre 0 e 0.5 s, ela é ignorada e o clip volta à duração MISL. O log regista essa correção.
