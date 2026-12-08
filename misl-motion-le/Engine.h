@@ -82,9 +82,10 @@ namespace Engine
 	inline NiPoint3 & Rotation(TESObjectREFR * ref)	{ return *(NiPoint3 *)((UInt8 *)ref + 0x28); }
 	inline TESObjectCELL * ParentCell(TESObjectREFR * ref) { return *(TESObjectCELL **)((UInt8 *)ref + 0x40); }
 
-	// ActorState's two flag words. The bit layout is the same as Special
-	// Edition's; the knock bits were confirmed against the camera code at
-	// 0x00840BE0, which tests (flags04 >> 25) & 7.
+	// ActorState's two flag words. LE reads flags04 at actor + 0x68; the
+	// walking/running bits in this word are reversed from the later ActorState1
+	// bitfield layout. The knock bits were confirmed at 0x00840BE0, which tests
+	// (flags04 >> 25) & 7.
 	inline UInt32 & ActorFlags1(Actor * actor)		{ return *(UInt32 *)((UInt8 *)actor + 0x68); }
 	inline UInt32 & ActorFlags2(Actor * actor)		{ return *(UInt32 *)((UInt8 *)actor + 0x6C); }
 
@@ -94,8 +95,8 @@ namespace Engine
 		kFlag1_MovingForward	= 1 << 1,
 		kFlag1_MovingRight		= 1 << 2,
 		kFlag1_MovingLeft		= 1 << 3,
-		kFlag1_Walking			= 1 << 6,
-		kFlag1_Running			= 1 << 7,
+		kFlag1_Running			= 1 << 6,
+		kFlag1_Walking			= 1 << 7,
 		kFlag1_Sprinting		= 1 << 8,
 		kFlag1_Sneaking			= 1 << 9,
 		kFlag1_Swimming			= 1 << 10,

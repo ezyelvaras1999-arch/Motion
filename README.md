@@ -8,7 +8,7 @@ When SKSE sends `DataLoaded`, the plugin starts a background read-only inspectio
 
 `Data\SKSE\Plugins\MISMotionMatching.misl`
 
-It reads the MISL v1 container and loads only neutral walk/run start, loop and stop clips for eight directions. It decodes AUXQ/OUTQ/OUTT to the LE 99-bone pose and applies the selected pose to the player skeleton. It does not load FEAT, jumps, vaults or environmental data. The `.misl` file is not included in this repository; install the separate MISL resource in the test profile.
+It reads the MISL v1 container and loads neutral walk/run start and loop clips for eight directions. It decodes AUXQ/OUTQ/OUTT to the LE 99-bone pose and applies the selected pose to the player skeleton. It does not load FEAT, jumps, vaults or environmental data. The `.misl` file is not included in this repository; install the separate MISL resource in the test profile.
 
 When FreeRun LE is installed, the plugin reads the graph variable `SkyParkourSliding` and releases its pose while FreeRun controls a slide. The log also reports the player skeleton's core pelvis/spine/leg entry and scene-node bindings. **82/99 bound bones is the expected maximum for this rig**: 17 engine-owned entries are deliberately excluded.
 
@@ -19,6 +19,10 @@ Log:
 `Documents\My Games\Skyrim\SKSE\MISLMotionLE.log`
 
 During play, look for `MISL state`, `MISL handoff` and `pose:` lines. The handoff should report `FreeRun.SkyParkourSliding=read/1` during a slide. The `pose:` line reports how many pose passes the scene update applied and whether the engine overwrote them afterward.
+
+The current diagnostic build writes one `MISL retarget probe:` line per core bone the first time a pose is applied. Each line records the live LE transform at that moment, the MISL reference rest transform, and the sampled animation transform. For a useful capture, load a normal third-person save, stand still briefly, move forward for a moment, then stop. Share the resulting log together with whether the pose looked wrong while standing, moving, or both.
+
+The LE flag masks now distinguish walking (`0x80`) from running (`0x40`). The test log had `flags=000000A6`, which contains both forward and right according to the current mapping; until the LE movement vector is read, forward/back take priority over lateral flags, so a forward input uses the forward clip. Diagonal clips are temporarily deferred. When directional input ends, the pose fades to the vanilla animation graph; catalog stop clips are disabled because they last several seconds and this phase does not yet measure actor velocity to synchronize them.
 
 ## Build in GitHub Actions
 

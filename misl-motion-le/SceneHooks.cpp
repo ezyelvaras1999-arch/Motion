@@ -96,6 +96,7 @@ namespace
 	LARGE_INTEGER		g_qpcFreq, g_qpcLast;
 	bool				g_qpcReady = false;
 	volatile LONG		g_fault = 0;
+	volatile LONG		g_retargetProbeLogged = 0;
 
 	struct Tr { float r[9]; float t[3]; float s; };		// NiTransform: rotacao 3x3 (linhas), translacao, escala
 
@@ -427,6 +428,8 @@ namespace
 	unsigned ApplyLocals(unsigned entries)
 	{
 		unsigned wrote = 0;
+		static const int probeBones[] = { 4, 5, 6, 7, 8, 9, 10, 11, 24, 25, 26, 35, 36 };
+	const bool logProbe = InterlockedCompareExchange(&g_retargetProbeLogged, 1, 0) == 0;
 		for(int b = 0; b < 99; ++b)
 		{
 			const int idx = g_boneEntry[b];
@@ -443,6 +446,27 @@ namespace
 			// se o que la esta e o que escrevemos ha pouco (outra passagem do mesmo quadro), o "nativo" e o que guardamos
 			const bool ours = g_writtenValid[b] && memcmp(cur.r, g_written[b].r, 36) == 0 && (b != 4 || memcmp(cur.t, g_written[b].t, 12) == 0);
 			if(!ours) g_native[b] = cur;
+
+			if(logProbe)
+			{
+				for(size_t i = 0; i < sizeof(probeBones) / sizeof(probeBones[0]); ++i)
+				{
+					const int probe = probeBones[i];
+					if(probe != b) continue;
+					float nativeQ[4];
+					ToQuat(g_native[b].r, nativeQ);
+					const float * authored = g_out + b * 10;
+					const float * reference = g_rest + b * 10;
+					_MESSAGE("MISL retarget probe: bone=%s nativeQ=(%.5f,%.5f,%.5f,%.5f) restQ=(%.5f,%.5f,%.5f,%.5f) sampledQ=(%.5f,%.5f,%.5f,%.5f) nativeT=(%.3f,%.3f,%.3f) restT=(%.3f,%.3f,%.3f) sampledT=(%.3f,%.3f,%.3f) weight=%.2f",
+						fc::canonicalBoneNames[b].data(),
+						(double)nativeQ[0], (double)nativeQ[1], (double)nativeQ[2], (double)nativeQ[3],
+						(double)reference[3], (double)reference[4], (double)reference[5], (double)reference[6],
+						(double)authored[3], (double)authored[4], (double)authored[5], (double)authored[6],
+						(double)g_native[b].t[0], (double)g_native[b].t[1], (double)g_native[b].t[2],
+						(double)reference[0], (double)reference[1], (double)reference[2],
+						(double)authored[0], (double)authored[1], (double)authored[2], (double)g_frameWeight);
+				}
+			}
 
 			Tr local = g_native[b];
 			ComposeBone(b, &local);
@@ -900,6 +924,7 @@ void SceneHooksConfigure(int poseMode, float entryBlend, float exitBlend)
 
 void SceneHooksBindBones(const int * entryIndex)
 {
+	InterlockedExchange(&g_retargetProbeLogged, 0);
 	for(int spin = 0; spin < 200 && InterlockedCompareExchange(&g_inPose, 1, 0) != 0; ++spin) Sleep(1);
 	unsigned bound = 0;
 	for(int b = 0; b < 99; ++b)

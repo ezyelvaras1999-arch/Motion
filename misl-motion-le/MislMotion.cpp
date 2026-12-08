@@ -362,9 +362,14 @@ namespace
 	{
 		const bool f = (flags & Engine::kFlag1_MovingForward) != 0, b = (flags & Engine::kFlag1_MovingBack) != 0;
 		const bool l = (flags & Engine::kFlag1_MovingLeft) != 0, r = (flags & Engine::kFlag1_MovingRight) != 0;
+		// The LE test log reports the right bit together with forward-only motion
+		// (0xA6), so forward/back currently take priority over the lateral bits.
+		// Restore diagonal selection after reading a reliable movement vector.
+		if(f && !b) return kForward;
+		if(b && !f) return kBack;
 		if(f && l) return kForwardLeft; if(f && r) return kForwardRight;
 		if(b && l) return kBackLeft; if(b && r) return kBackRight;
-		if(b) return kBack; if(l) return kLeft; if(r) return kRight; if(f) return kForward;
+		if(l && !r) return kLeft; if(r && !l) return kRight;
 		return -1;
 	}
 
@@ -423,7 +428,7 @@ bool MislMotionLoadGround(const char * path, char * error, size_t errorCapacity)
 			throw std::runtime_error("pose section widths changed");
 		for(int gait = 0; gait < kGaits; ++gait)
 			for(int dir = 0; dir < kDirs; ++dir)
-				for(int kind = 0; kind < kKinds; ++kind)
+				for(int kind = 0; kind < kStop; ++kind) // stop clips stay unloaded until velocity-aware timing exists.
 					if(LoadOne(file, catalog, bones, canonicalSource, outputIndices, outputPos, auxPos, *aux, *outq, *outt, gait, kind, dir))
 					{
 						++loaded;
@@ -441,7 +446,7 @@ bool MislMotionLoadGround(const char * path, char * error, size_t errorCapacity)
 	}
 	CloseHandle(file);
 	InterlockedExchange(&g_ready, 1);
-	_MESSAGE("MISL ground: decoded %u selected walk/run start-loop-stop clips; no jumps, vaults or environment data loaded", loaded);
+	_MESSAGE("MISL ground: decoded %u selected walk/run start-loop clips; stop clips, jumps, vaults and environment data are not loaded", loaded);
 	return true;
 }
 
@@ -491,18 +496,12 @@ void MislMotionTick()
 	const DWORD now = GetTickCount();
 	if(direction < 0)
 	{
-		if(g_phase == kPhaseLoop || g_phase == kPhaseStart)
-		{
-			MotionClip & stop = g_clips[g_activeGait < 0 ? gait : g_activeGait][kStop][g_activeDir < 0 ? kForward : g_activeDir];
-			if(stop.frameCount) { g_phase = kPhaseStop; g_activeKind = kStop; g_phaseStart = now; ++g_poseKey; }
-			else { SceneHooksSetPose(false, NULL, 0, 0.0f); g_phase = kPhaseIdle; g_activeKind = -1; }
-		}
-		if(g_phase == kPhaseStop)
-		{
-			MotionClip & stop = g_clips[g_activeGait][kStop][g_activeDir];
-			if(Sample(stop, g_phaseStart, g_pose)) SceneHooksSetPose(true, g_pose, g_poseKey, 0.18f);
-			else { SceneHooksSetPose(false, NULL, 0, 0.18f); g_phase = kPhaseIdle; g_activeKind = -1; }
-		}
+		// The catalog stop clips last several seconds, but this prototype has no
+		// measured actor velocity to synchronize them with. Playing them after
+		// input reaches zero creates extra in-place steps, so release to the
+		// engine animation graph with a short blend until velocity-aware stops exist.
+		if(g_phase != kPhaseIdle) SceneHooksSetPose(false, NULL, 0, 0.18f);
+		g_phase = kPhaseIdle; g_activeGait = g_activeDir = g_activeKind = -1;
 		LogMotionDiagnostic(flags, true, slideVariableFound, false);
 		return;
 	}
