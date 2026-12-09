@@ -1030,13 +1030,38 @@ void MislMotionGetRuntimeInfo(char * out, size_t capacity)
 		const float last = trim.enabled ? (activeClip->frameCount - 1) * trim.endPercent / 100.0f : (float)(activeClip->frameCount - 1);
 		const float selectedDuration = (last - first) / (activeClip->sampleRate * speed);
 		const float effectiveDuration = selectedDuration;
-		_snprintf_s(out, capacity, _TRUNCATE, "%s / %s / %s\n%s\nBase %.2fs | atual %.2fs | %.2fx | Trim %s %.0f-%.0f%%",
+		float elapsed = (float)(GetTickCount() - g_phaseStart) * 0.001f;
+		if(activeClip->loop && effectiveDuration > 0.0f) elapsed = fmodf(elapsed, effectiveDuration);
+		if(elapsed < 0.0f) elapsed = 0.0f;
+		if(elapsed > effectiveDuration) elapsed = effectiveDuration;
+		const int progress = effectiveDuration > 0.0f ? (int)(elapsed * 100.0f / effectiveDuration + 0.5f) : 0;
+		_snprintf_s(out, capacity, _TRUNCATE, "%s / %s / %s\n%s\nBase %.2fs | atual %.2fs | %.2fx | Trim %s %.0f-%.0f%%\n%.2fs / %.2fs | %d%%",
 			gaits[g_activeGait], PhaseName(g_phase), dirs[g_activeDir], clip, fullDuration, effectiveDuration, speed,
-			trim.enabled ? "ON" : "OFF", trim.enabled ? trim.startPercent : 0.0f, trim.enabled ? trim.endPercent : 100.0f);
+			trim.enabled ? "ON" : "OFF", trim.enabled ? trim.startPercent : 0.0f, trim.enabled ? trim.endPercent : 100.0f,
+			elapsed, effectiveDuration, progress);
 	}
 	else
 		_snprintf_s(out, capacity, _TRUNCATE, "%s / %s / %s\n%s", gaits[g_activeGait], PhaseName(g_phase), dirs[g_activeDir], clip);
 }
+
+void MislMotionGetClipName(int group, int phase, char * out, size_t capacity)
+{
+	if(!out || !capacity) return;
+	if(!InterlockedCompareExchange(&g_ready, 0, 0)) { _snprintf_s(out, capacity, _TRUNCATE, "MISL a carregar"); return; }
+	if(group < 1 || group > 3 || phase < 0 || phase >= kMislPhaseCount) {
+		_snprintf_s(out, capacity, _TRUNCATE, "%s", group == kMislIdle ? "Idle / turn clips" : "Unavailable"); return;
+	}
+	const int gait = group - 1;
+	const int direction = (g_activeGait == gait && g_activeDir >= 0 && g_activeDir < kDirs) ? g_activeDir : kForward;
+	const MotionClip * clip = NULL;
+	if(phase == kMislTransition) {
+		if(g_phase == kPhaseTransition && g_activeTransition >= 0 && g_activeTransition < kTransitionCount) clip = &g_transitions[g_activeTransition];
+		else clip = &g_transitions[kTransRunToSprint];
+	} else if(phase >= 0 && phase < kKinds) clip = &g_clips[gait][phase][direction];
+	if(clip && !clip->id.empty()) _snprintf_s(out, capacity, _TRUNCATE, "%s", clip->id.c_str());
+	else _snprintf_s(out, capacity, _TRUNCATE, "Clip indisponivel");
+}
+
 
 
 

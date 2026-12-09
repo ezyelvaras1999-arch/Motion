@@ -39,3 +39,4 @@ A ausência de sondagens não garante sozinha a compatibilidade de pose: ambos o
 - Repetir com FreeClimb usando a exportação opcional; depois testar a fronteira SoftTarget/FreeRun.
 
 Um teste no chão não valida saltos, vault, parkour, leitura ambiental ou o algoritmo completo do mod SE. Também não prova que as sondagens ambientais sejam a causa dos problemas de desempenho relatados no SE.
+

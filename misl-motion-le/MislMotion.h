@@ -31,4 +31,5 @@ void MislMotionSetBaseGaitWalk(bool walk);
 void MislMotionSetDirectionSmooth(float seconds);
 void MislMotionSaveSettings();
 void MislMotionGetRuntimeInfo(char * out, size_t capacity);
+void MislMotionGetClipName(int group, int phase, char * out, size_t capacity);
 

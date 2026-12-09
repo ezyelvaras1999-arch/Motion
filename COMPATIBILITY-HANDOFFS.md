@@ -42,3 +42,4 @@ int SoftTargetLE_GetParkourHandoff(float * distance, float * threshold)
 ```
 
 Acrescenta `SoftTargetLE_GetParkourHandoff` ao `softtarget-le/exports.def`. Retorno: 1 = obstáculo frontal dentro do limite reservado ao FreeRun; 0 = fora do limite; -1 = sensor desligado ou leitura antiga. O MISLMotionLE consulta-a só em avanço rápido para a frente. A sonda existente mantém a frequência/custo; o novo plugin apenas lê o valor em cache.
+

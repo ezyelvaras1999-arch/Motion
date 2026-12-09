@@ -159,3 +159,4 @@ bool MislInspectFile(const char * path, MislInspectReport * report, char * error
 		SetError(error, errorCapacity, "catalog JSON parse failed"); return false;
 	}
 }
+

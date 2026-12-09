@@ -1,0 +1,31 @@
+MISLMotion LE — Fase 7.2: menu, monitor e medição da animação
+
+Compila pelo workflow GitHub “Build MISLMotion LE Phase 7.2 (Skyrim LE Win32)”. Instala `MISLMotionLE-Phase7.2-LE.zip` num perfil de teste MO2 e mantém o recurso `MISMotionMatching.misl` em `Data\SKSE\Plugins`. Inicia o jogo e confirma no início do log `Phase 7.2 input release and loop clock`.
+
+Ossos
+- O leitor organiza os 99 nomes LE conhecidos primeiro e acrescenta os outros 27 ossos do catálogo MISL. Confirma no log `mapped 126 catalog bones`.
+- Em jogo, procura `MISL bones bound` e `skeleton target refreshed`. O total ligado depende do esqueleto; nós que não existirem são ignorados. Compara o total no esqueleto normal e XP32MSE/XPMSE, sem assumir que o total precisa ser 126.
+- Move o personagem e verifica se o movimento continua sem falhas visuais novas. Esta versão aumenta o conjunto de transformações enviadas, por isso anota quais partes do corpo mudam e se algum osso adicional parece incorreto.
+
+FLAG, YAWR e FEAT
+- No arranque, o log apresenta valores FLAG distintos e contagem dos oito bits, faixa média/mínima/máxima de YAWR e estatísticas das 27 colunas FEAT.
+- Estas linhas são um perfil numérico, não uma interpretação. Guarda o log completo para correlacionar os valores com Start, Loop e mudança de direção antes de ligar os campos à física.
+
+Menu KHA-OS
+- WASD e setas são lidos durante o desenho do menu: W/S ou cima/baixo mudam o clip selecionado; A/D ou esquerda/direita alteram o controlo focado.
+- Tab percorre velocidade, Trim início, Trim fim e Smooth; PageUp/PageDown muda grupo; 1-4 seleciona grupo; E liga/desliga o grupo; Enter alterna Trim; F5 guarda; Escape fecha.
+- As linhas de edição mostram os IDs reais dos clips MISL para a direção ativa (ou F se o grupo ainda não estiver a tocar). O monitor independente mostra o ID atual, o tempo decorrido e uma barra que progride durante cada clip.
+- Smooth continua em 0 por omissão. Confirma que o menu fica aberto após um único clique e experimenta navegação/edição por teclado; a leitura por polling permite navegar mesmo quando o KHA-OS não encaminha teclas ao callback.
+
+Log: `Documents\My Games\Skyrim\SKSE\MISLMotionLE.log`.
+Não faças alterações manuais ao recurso MISL. Envia o log após uma sessão curta com esqueleto normal e outra com XP32MSE/XPMSE, e descreve qualquer deformação observada.
+
+
+Diagnóstico do menu: o menu deixa de fechar sozinho quando há uma pausa nos callbacks de desenho do host. O lock da interface continua reentrante. Os controlos do menu são tratados pelo polling do teclado durante o frame KHA-OS.
+
+Diagnóstico do loop: durante Run Loop, procura `MISL loop clock` no log. A linha informa ciclo, tempo decorrido, duração esperada, velocidade e frames. No monitor, a barra representa o relógio de reprodução calculado pela DLL. Compara a barra/tempo com o momento em que o movimento dos pés reinicia; se a barra completa um ciclo no tempo certo mas os pés repetem antes, envia um vídeo curto para separar o relógio do clip da cadência visual contida nele.
+
+
+
+
+

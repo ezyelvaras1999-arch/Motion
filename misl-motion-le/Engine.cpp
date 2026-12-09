@@ -191,3 +191,4 @@ namespace Engine
 			   Get3D((TESObjectREFR *)actor, true)  != NULL;
 	}
 }
+

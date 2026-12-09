@@ -17,7 +17,6 @@ const DWORD kFvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1;
 struct Vertex { float x,y,z,rhw; DWORD color; float u,v; };
 volatile LONG g_open = 0;
 volatile LONG g_hosted = 0;
-volatile LONG g_lastHostRenderTick = 0;
 volatile LONG g_monitorOpen = 0;
 HWND g_monitorHwnd = NULL;
 HANDLE g_monitorThread = NULL;
@@ -39,6 +38,7 @@ bool g_atlasFailedLogged = false, g_renderLogged = false, g_drawFailedLogged = f
 bool g_queryLogged = false, g_callbackLogged = false, g_openFrameLogged = false, g_noDeviceLogged = false, g_smallViewportLogged = false;
 bool g_atlasBuiltLogged = false, g_beginSceneLogged = false;
 bool g_keyRouteLogged = false;
+SHORT g_polledKeys[256] = {};
 const char *g_groups[] = { "Parado / viradas", "Walk (base opcional)", "Run (trote / WASD)", "Sprint (Shift + WASD)" };
 const char *g_phases[] = { "Inicio", "Ciclo", "Paragem", "Transicao" };
 
@@ -75,9 +75,21 @@ LRESULT CALLBACK MonitorWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			*second++=0;
 			char * third=strchr(second,'\n');
 			if(third) *third++=0;
+			char * fourth=third?strchr(third,'\n'):NULL;
+			if(fourth) *fourth++=0;
 			TextOutA(dc,14,46,runtime,(int)strlen(runtime));
 			SetTextColor(dc,RGB(154,163,173)); TextOutA(dc,14,72,second,(int)strlen(second));
 			if(third) TextOutA(dc,14,98,third,(int)strlen(third));
+			if(fourth) {
+				TextOutA(dc,14,120,fourth,(int)strlen(fourth));
+				float elapsed=0.0f,duration=0.0f; int pct=0;
+				if(sscanf_s(fourth,"%fs / %fs | %d%%",&elapsed,&duration,&pct)==3) {
+					const int width=(rc.right-28)>0?rc.right-28:1; RECT bar={14,148,14+width,160};
+					HBRUSH track=CreateSolidBrush(RGB(58,67,76)); FillRect(dc,&bar,track); DeleteObject(track);
+					if(pct<0)pct=0;if(pct>100)pct=100; bar.right=bar.left+width*pct/100;
+					HBRUSH fill=CreateSolidBrush(RGB(143,209,176)); FillRect(dc,&bar,fill); DeleteObject(fill);
+				}
+			}
 		}
 		else TextOutA(dc,14,52,runtime,(int)strlen(runtime));
 		EndPaint(hwnd,&ps); return 0;
@@ -220,6 +232,32 @@ void ChangeSmooth(int delta)
 	MislMotionSettings s; MislMotionGetSettings(&s);
 	MislMotionSetDirectionSmooth(s.directionSmooth+delta*0.025f);
 }
+void PollMenuKeyboard()
+{
+	const int keys[]={VK_ESCAPE,VK_TAB,VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT,VK_PRIOR,VK_NEXT,VK_RETURN,VK_SPACE,VK_F5,'W','A','S','D','E','1','2','3','4'};
+	UiLock lock;
+	if(!KhaosMenuOpen()) { for(unsigned i=0;i<sizeof(keys)/sizeof(keys[0]);++i) g_polledKeys[keys[i]]=0; return; }
+	for(unsigned i=0;i<sizeof(keys)/sizeof(keys[0]);++i) {
+		const int key=keys[i]; const bool down=(GetAsyncKeyState(key)&0x8000)!=0;
+		if(down && !g_polledKeys[key]) {
+			if(key==VK_ESCAPE) { InterlockedExchange(&g_open,0); _MESSAGE("KHA-OS menu: closed by polled Escape"); }
+			else if(key=='1'||key=='2'||key=='3'||key=='4') g_group=key-'1';
+			else if(key=='E') { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionSetGroupEnabled(g_group,!s.enabled[g_group]); }
+			else if(key==VK_F5) { MislMotionSaveSettings(); g_savedFlash=true; }
+			else if(key==VK_TAB) g_editFocus=(g_editFocus+1)%4;
+			else if(key==VK_PRIOR) g_group=(g_group+kMislGroupCount-1)%kMislGroupCount;
+			else if(key==VK_NEXT) g_group=(g_group+1)%kMislGroupCount;
+			else if(key==VK_UP||key=='W') g_phase=(g_phase+kMislPhaseCount-1)%kMislPhaseCount;
+			else if(key==VK_DOWN||key=='S') g_phase=(g_phase+1)%kMislPhaseCount;
+			else if(key==VK_LEFT||key=='A'||key==VK_RIGHT||key=='D') {
+				const int delta=(key==VK_LEFT||key=='A')?-1:1;
+				if(g_editFocus==0) ChangeValue(false,delta); else if(g_editFocus==1||g_editFocus==2) ChangeValue(true,delta); else ChangeSmooth(delta);
+			}
+			else if(key==VK_RETURN||key==VK_SPACE) { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionClipRange r=s.clipRange[g_group][g_phase]; MislMotionSetClipRange(g_group,g_phase,!r.enabled,r.startPercent,r.endPercent); }
+		}
+		g_polledKeys[key]=down?1:0;
+	}
+}
 void SetRenderStates(IDirect3DDevice9 *d,int width,int height)
 {
 	d->SetVertexShader(NULL); d->SetPixelShader(NULL); d->SetFVF(kFvf);
@@ -273,8 +311,8 @@ extern "C" __declspec(dllexport) void KHAOS_ToggleMenu() { KhaosMenuToggle(); }
 extern "C" __declspec(dllexport) bool KHAOS_IsMenuOpen() { return KhaosMenuOpen(); }
 extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,int width,int height)
 {
-	InterlockedExchange(&g_lastHostRenderTick,(LONG)GetTickCount());
 	const bool isOpen=KhaosMenuOpen();
+	if(isOpen) PollMenuKeyboard();
 	if(!g_callbackLogged) {
 		_MESSAGE("KHA-OS API: first RenderFrame callback (open=%d hosted=%d hwnd=%p device=%p size=%dx%d)",isOpen?1:0,InterlockedCompareExchange(&g_hosted,0,0),hwnd,device,width,height);
 		g_callbackLogged=true;
@@ -314,26 +352,30 @@ extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,
 	AddText((float)x+22,(float)y+13,(float)pw-80,0xFFD9BE7F,"KHA-OS | MISL MOTION LE",21);
 	AddRect((float)(x+pw-40),(float)y+8,30,28,0xFF573A3A); AddText((float)x+pw-33,(float)y+8,24,0xFFFFFFFF,"X",18);
 	AddText((float)x+22,(float)y+39,(float)pw-205,0xFFEDE7D6,"WASD: Run (trote); Shift: Sprint.",16);
+	char runtimeInfo[512]={0}; MislMotionGetRuntimeInfo(runtimeInfo,sizeof(runtimeInfo));
+	char * activeClip=strchr(runtimeInfo,'\n');
+	if(activeClip) { ++activeClip; char * end=strchr(activeClip,'\n'); if(end) *end=0; AddText((float)x+22,(float)y+77,(float)pw-215,0xFF9AA3AD,activeClip,13); }
 	AddRect((float)(x+pw-174),(float)y+31,128,24,0xFF344657);
 	char monitorLabel[32]; _snprintf_s(monitorLabel,sizeof(monitorLabel),_TRUNCATE,"Monitor: %s",InterlockedCompareExchange(&g_monitorOpen,0,0)?"ON":"OFF");
 	AddText((float)x+pw-166,(float)y+33,115,0xFFEDE7D6,monitorLabel,14);
 	MislMotionSettings s; MislMotionGetSettings(&s);
 	AddText((float)x+22,(float)y+58,220,0xFFD9BE7F,s.baseGaitWalk?"Base gait: Walk":"Base gait: Run",15);
 	for(int i=0;i<kMislGroupCount;++i) {
-		const int rowY=y+76+i*38;
-		AddRect((float)(x+18),(float)rowY,(float)(pw-36),33,i==g_group?0xFF344657:0xFF252E38);
+		const int rowY=y+92+i*32;
+		AddRect((float)(x+18),(float)rowY,(float)(pw-36),29,i==g_group?0xFF344657:0xFF252E38);
 		AddText((float)x+30,(float)rowY+6,450,s.enabled[i]?0xFFEDE7D6:0xFF9AA3AD,g_groups[i],18);
 		AddText((float)x+pw-62,(float)rowY+6,48,s.enabled[i]?0xFF8FD18F:0xFFE58A8A,s.enabled[i]?"ON":"OFF",18);
 	}
 	if(s.enabled[g_group]) {
-		const int py=y+234;
-		AddText((float)x+24,(float)py,160,0xFF9AA3AD,"FASE",15);
+		const int py=y+226;
+		AddText((float)x+24,(float)py,370,0xFF9AA3AD,"CLIP MISL (direcao atual ou F)",13);
 		AddText((float)x+205,(float)py,170,0xFF9AA3AD,"VELOCIDADE",15);
 		for(int p=0;p<kMislPhaseCount;++p) {
 			const int rowY=py+23+p*29;
 			if(p==g_phase) AddRect((float)(x+18),(float)rowY,(float)(pw-36),27,0xFF344657);
-			AddText((float)x+26,(float)rowY+4,165,0xFFEDE7D6,g_phases[p],17);
-			char value[64]; _snprintf_s(value,sizeof(value),_TRUNCATE,"- %.2fx +",s.speed[g_group][p]); AddText((float)x+205,(float)rowY+4,165,g_editFocus==0&&p==g_phase?0xFFD9BE7F:0xFFEDE7D6,value,17);
+			char clipName[160]={0}; MislMotionGetClipName(g_group,p,clipName,sizeof(clipName));
+			AddText((float)x+26,(float)rowY+6,390,0xFFEDE7D6,clipName,12);
+			char value[64]; _snprintf_s(value,sizeof(value),_TRUNCATE,"- %.2fx +",s.speed[g_group][p]); AddText((float)x+430,(float)rowY+4,145,g_editFocus==0&&p==g_phase?0xFFD9BE7F:0xFFEDE7D6,value,16);
 		}
 		const MislMotionClipRange & selected=s.clipRange[g_group][g_phase];
 		const float trackX=(float)x+125.0f, trackW=(float)pw-170.0f, trackY=(float)y+414.0f;
@@ -375,42 +417,15 @@ extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,
 }
 extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *hwnd,unsigned int msg,uintptr_t wp,intptr_t lp)
 {
-	if(KhaosMenuOpen()) {
-		const LONG lastRender=InterlockedCompareExchange(&g_lastHostRenderTick,0,0);
-		if(!lastRender || (DWORD)(GetTickCount()-(DWORD)lastRender)>1500) {
-			InterlockedExchange(&g_open,0); g_mouseCapturedByUi=false; g_dragging=false; g_resizing=false; g_trimDragging=-1;
-			_MESSAGE("KHA-OS menu: released input after host render stopped");
-		}
-	}
 	if(!KhaosMenuOpen() && !g_mouseCapturedByUi) return false;
 	UiLock lock;
 	const bool menuOpen=KhaosMenuOpen();
 	if(menuOpen && (msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN)) {
 		if(!g_keyRouteLogged) { _MESSAGE("KHA-OS input: keyboard message received by plugin WndProc"); g_keyRouteLogged=true; }
-		if(wp==VK_ESCAPE) { InterlockedExchange(&g_open,0); _MESSAGE("KHA-OS menu: closed by Escape; independent monitor preserved"); return true; }
-		if(wp>='1' && wp<='4') { g_group=(int)(wp-'1'); return true; }
-		if(wp=='E') { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionSetGroupEnabled(g_group,!s.enabled[g_group]); return true; }
-		if(wp==VK_F5) { MislMotionSaveSettings(); g_savedFlash=true; _MESSAGE("KHA-OS menu: settings saved from keyboard"); return true; }
-		if(wp==VK_TAB) { g_editFocus=(g_editFocus+1)%4; return true; }
-		// WASD mirrors the arrow-key controls while the panel is open. The
-		// panel previously swallowed these keys without giving them an action.
-		if(wp=='W') wp=VK_UP;
-		else if(wp=='S') wp=VK_DOWN;
-		else if(wp=='A') wp=VK_LEFT;
-		else if(wp=='D') wp=VK_RIGHT;
-		if(wp==VK_PRIOR) { g_group=(g_group+kMislGroupCount-1)%kMislGroupCount; return true; }
-		if(wp==VK_NEXT) { g_group=(g_group+1)%kMislGroupCount; return true; }
-		if(wp==VK_UP) { g_phase=(g_phase+kMislPhaseCount-1)%kMislPhaseCount; return true; }
-		if(wp==VK_DOWN) { g_phase=(g_phase+1)%kMislPhaseCount; return true; }
-		if(wp==VK_LEFT || wp==VK_RIGHT) {
-			const int d=wp==VK_LEFT?-1:1;
-			if(g_editFocus==0) ChangeValue(false,d);
-			else if(g_editFocus==1 || g_editFocus==2) ChangeValue(true,d);
-			else ChangeSmooth(d);
-			return true;
-		}
-		if(wp==VK_RETURN || wp==VK_SPACE) { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionClipRange r=s.clipRange[g_group][g_phase]; MislMotionSetClipRange(g_group,g_phase,!r.enabled,r.startPercent,r.endPercent); return true; }
-		// Unmapped keys continue to the game instead of freezing unrelated controls.
+		// The host's WndProc callback is not guaranteed to forward key messages.
+		// RenderFrame polls the same keys, then this consumes only mapped controls.
+		if(wp==VK_ESCAPE||wp==VK_TAB||wp==VK_UP||wp==VK_DOWN||wp==VK_LEFT||wp==VK_RIGHT||wp==VK_PRIOR||wp==VK_NEXT||wp==VK_RETURN||wp==VK_SPACE||wp==VK_F5||
+			(wp>='1'&&wp<='4')||wp=='W'||wp=='A'||wp=='S'||wp=='D'||wp=='E') return true;
 		return false;
 	}
 	if(menuOpen && (msg==WM_KEYUP || msg==WM_SYSKEYUP)) {
@@ -464,5 +479,6 @@ extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *hwnd,unsigned i
 	if(my>=y+488 && my<=y+512) { g_editFocus=3; MislMotionSettings s; MislMotionGetSettings(&s); MislMotionSetDirectionSmooth(s.directionSmooth+(mx<x+300?-0.025f:0.025f)); return true; }
 	return true;
 }
+
 
 
