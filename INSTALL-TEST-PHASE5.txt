@@ -1,0 +1,32 @@
+MISLMotion LE — Fase 5: direções, controlo do menu, recorte e monitor
+
+Instala MISLMotionLE-Phase5-LE.zip pelo MO2 num perfil de teste. Instala à parte MISMotionMatching.misl em Data\SKSE\Plugins. Reinicia o jogo para recarregar a DLL e o INI.
+
+Direções e ritmo
+- O mapeamento de teclado é W=F, S=B, A=L, D=R, e combinações usam diagonais. A leitura direta das teclas WASD tem prioridade sobre os flags do ator, que no log anterior juntavam F+R mesmo com W sozinho. Para gamepad, os flags do jogo continuam como fallback.
+- Sem Shift: Run por omissão; com Shift: Sprint. A opção Base gait alterna Walk/Run para o movimento sem Shift.
+- A velocidade vem da taxa do MISL multiplicada pelo ajuste do plugin. Esta versão inicia com Walk 0.85x, Run 0.65x e Sprint 0.75x. O log imprime Hz, duração de ciclo a 1.00x e multiplicadores carregados do INI.
+- As animações laterais Run são carregadas do recurso quando os clips LL/RR estão presentes. Verifica no monitor se A/D mostra L/R e os nomes `..._ll`/`..._rr`.
+
+Menu e teclado
+- Abre MISL Motion LE em KHA-OS. Enquanto o painel está aberto, o plugin consome mensagens de teclado para evitar que WASD/setas acionem o jogo.
+- Tab percorre velocidade, início do recorte, fim do recorte e smooth. Esquerda/Direita ajustam o controlo focado; Cima/Baixo escolhem a fase; PageUp/PageDown escolhem o grupo; Enter liga/desliga Trim; Escape fecha.
+- Clica uma fase para a selecionar e no valor de velocidade para ajustar com o rato. O botão Guardar grava o INI.
+- O painel é arrastável pelo topo e redimensionável pelo puxador inferior direito.
+
+Recorte
+- A barra de duas pegas edita um intervalo percentual de frames utilizáveis. Arrasta a pega esquerda para cortar o início e a direita para cortar o fim; o intervalo é comum às oito direções do grupo/fase.
+- Trim desligado reproduz o clip completo. Liga Trim clicando na linha de estado ou com Enter. Os ajustes só são gravados ao carregar Guardar.
+
+Monitor independente
+- Abre Monitor no painel KHA-OS. O monitor é uma janela nativa separada, fica acima do jogo e mantém-se aberta ao fechar o painel ou desligar o KHA-OS. Fecha pelo X próprio da janela. Pode ser movido e redimensionado pela moldura nativa.
+
+Teste e log
+1. Testa W, S, A, D individualmente; depois W+A, W+D, S+A e S+D. No log, W deve apontar F, S B, A L e D R; combinações devem mostrar as diagonais esperadas.
+2. Confirma no monitor que existem loops Run laterais para L/R. Se cair no grafo vanilla, envia as linhas iniciais `MISL ground: decoded` e os estados do log.
+3. Compara a velocidade percebida com Run a 0.65x e ajusta no menu. Confirma no log `MISL timing` e `settings: loop multipliers` para separar duração/cadência do MISL do multiplicador.
+4. Liga Trim e move cada pega. Confirma que os valores mudam, que a pose fica mais curta, e que Guardar mantém o valor depois de reiniciar.
+5. Com o painel aberto, usa setas/PageUp/PageDown e confirma que não movem o personagem. O log deve conter `KHA-OS input: keyboard message received by plugin WndProc`.
+6. Abre o monitor, fecha o painel e depois o KHA-OS; confirma que a janela independente continua visível.
+
+O log fica em Documents\My Games\Skyrim\SKSE\MISLMotionLE.log. Saltos, vaults, Idle/viradas e reprodução de Stop continuam fora desta fase.

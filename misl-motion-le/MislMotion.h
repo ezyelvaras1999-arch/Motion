@@ -17,7 +17,7 @@ struct MislMotionSettings
 {
 	bool enabled[kMislGroupCount];
 	float speed[kMislGroupCount][kMislPhaseCount];
-	MislMotionClipRange clipRange[kMislGroupCount][kMislPhaseCount][kMislDirectionCount];
+	MislMotionClipRange clipRange[kMislGroupCount][kMislPhaseCount];
 	float directionSmooth;
 	bool tudmAltHandoff;
 	float tudmHandoffSeconds;
@@ -26,7 +26,7 @@ struct MislMotionSettings
 void MislMotionGetSettings(MislMotionSettings * settings);
 void MislMotionSetGroupEnabled(int group, bool enabled);
 void MislMotionSetPhaseSpeed(int group, int phase, float speed);
-void MislMotionSetClipRange(int group, int phase, int direction, bool enabled, float startPercent, float endPercent);
+void MislMotionSetClipRange(int group, int phase, bool enabled, float startPercent, float endPercent);
 void MislMotionSetBaseGaitWalk(bool walk);
 void MislMotionSetDirectionSmooth(float seconds);
 void MislMotionSaveSettings();
