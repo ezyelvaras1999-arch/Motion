@@ -17,10 +17,10 @@ struct Vertex { float x,y,z,rhw; DWORD color; float u,v; };
 volatile LONG g_open = 0;
 volatile LONG g_hosted = 0;
 volatile LONG g_monitorOpen = 0;
-int g_group = kMislRun, g_phase = kMislLoop;
+int g_group = kMislRun, g_phase = kMislLoop, g_direction = 0;
 volatile LONG g_uiLock = 0;
 int g_width = 0, g_height = 0;
-int g_panelX = 0, g_panelY = 0, g_panelW = 600, g_panelH = 460;
+int g_panelX = 0, g_panelY = 0, g_panelW = 700, g_panelH = 560;
 int g_dragDX = 0, g_dragDY = 0;
 bool g_positioned = false, g_dragging = false, g_resizing = false, g_savedFlash = false;
 int g_monitorX = 24, g_monitorY = 24, g_monitorDX = 0, g_monitorDY = 0;
@@ -34,8 +34,9 @@ bool g_atlasFailedLogged = false, g_renderLogged = false, g_drawFailedLogged = f
 bool g_queryLogged = false, g_callbackLogged = false, g_openFrameLogged = false, g_noDeviceLogged = false, g_smallViewportLogged = false;
 bool g_atlasBuiltLogged = false, g_beginSceneLogged = false;
 bool g_monitorOnlyFrameLogged = false;
-const char *g_groups[] = { "Parado / viradas", "Walk (nao aplicado)", "Run (trote / WASD)", "Sprint (Shift + WASD)" };
+const char *g_groups[] = { "Parado / viradas", "Walk (base opcional)", "Run (trote / WASD)", "Sprint (Shift + WASD)" };
 const char *g_phases[] = { "Inicio", "Ciclo", "Paragem", "Transicao" };
+const char *g_dirs[] = { "F", "FL", "FR", "B", "BL", "BR", "L", "R" };
 
 // Keep compatibility with the older Windows SDK shipped in the Skyrim LE build chain.
 struct UiLock { UiLock() { while(InterlockedExchange(&g_uiLock,1)) Sleep(0); } ~UiLock() { InterlockedExchange(&g_uiLock,0); } };
@@ -126,16 +127,8 @@ void AddText(float x,float y,float maxWidth,DWORD color,const char *text,float p
 void ChangeValue(bool duration,int delta)
 {
 	MislMotionSettings s; MislMotionGetSettings(&s);
-	float speed=s.speed[g_group][g_phase], seconds=s.duration[g_group][g_phase];
-	if(duration) {
-		if(seconds<=0.001f) seconds=delta>0?0.5f:0.0f;
-		else seconds+=delta*0.05f;
-		if(seconds<0.5f) seconds=0.0f;
-		if(seconds>10.0f) seconds=10.0f;
-	} else {
-		speed+=delta*0.05f; if(speed<0.25f)speed=0.25f; if(speed>2.5f)speed=2.5f;
-	}
-	MislMotionSetPhase(g_group,g_phase,speed,seconds);
+	if(!duration) MislMotionSetPhaseSpeed(g_group,g_phase,s.speed[g_group][g_phase]+delta*0.05f);
+	else { MislMotionClipRange r=s.clipRange[g_group][g_phase][g_direction]; float first=r.startPercent,last=r.endPercent; if(GetAsyncKeyState(VK_CONTROL)&0x8000) last+=delta; else first+=delta; MislMotionSetClipRange(g_group,g_phase,g_direction,r.enabled,first,last); }
 }
 void ChangeSmooth(int delta)
 {
@@ -235,6 +228,7 @@ extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,
 	char monitorLabel[32]; _snprintf_s(monitorLabel,sizeof(monitorLabel),_TRUNCATE,"Monitor: %s",monitorOpen?"ON":"OFF");
 	AddText((float)x+pw-166,(float)y+33,115,0xFFEDE7D6,monitorLabel,14);
 	MislMotionSettings s; MislMotionGetSettings(&s);
+	AddText((float)x+22,(float)y+58,220,0xFFD9BE7F,s.baseGaitWalk?"Base gait: Walk":"Base gait: Run",15);
 	for(int i=0;i<kMislGroupCount;++i) {
 		const int rowY=y+76+i*38;
 		AddRect((float)(x+18),(float)rowY,(float)(pw-36),33,i==g_group?0xFF344657:0xFF252E38);
@@ -245,22 +239,25 @@ extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,
 		const int py=y+234;
 		AddText((float)x+24,(float)py,160,0xFF9AA3AD,"FASE",15);
 		AddText((float)x+205,(float)py,170,0xFF9AA3AD,"VELOCIDADE",15);
-		AddText((float)x+405,(float)py,160,0xFF9AA3AD,"DURACAO",15);
 		for(int p=0;p<kMislPhaseCount;++p) {
 			const int rowY=py+23+p*29;
 			if(p==g_phase) AddRect((float)(x+18),(float)rowY,(float)(pw-36),27,0xFF344657);
 			AddText((float)x+26,(float)rowY+4,165,0xFFEDE7D6,g_phases[p],17);
 			char value[64]; _snprintf_s(value,sizeof(value),_TRUNCATE,"- %.2fx +",s.speed[g_group][p]); AddText((float)x+205,(float)rowY+4,165,0xFFEDE7D6,value,17);
-			if(s.duration[g_group][p]<=0.001f) strcpy_s(value,"- clip default +"); else _snprintf_s(value,sizeof(value),_TRUNCATE,"- %.2fs +",s.duration[g_group][p]);
-			AddText((float)x+405,(float)rowY+4,160,0xFFEDE7D6,value,17);
+			const MislMotionClipRange & cr=s.clipRange[g_group][p][g_direction];
+			_snprintf_s(value,sizeof(value),_TRUNCATE,"Trim %s  %d-%d%%",cr.enabled?"ON":"OFF",(int)cr.startPercent,(int)cr.endPercent);
+			AddText((float)x+405,(float)rowY+4,220,0xFFEDE7D6,value,16);
 		}
-		const char * limitation=g_group==kMislIdle ? "Idle/viradas sem clips; estes valores ficam guardados." :
-			(g_group==kMislSprint ? "Sprint: clips F/FL/FR; transicoes frontais disponiveis." : "Paragem ainda nao ligada; transicoes frontais para Sprint disponiveis.");
-		AddText((float)x+24,(float)y+386,550,0xFFE58A8A,limitation,15);
+		AddText((float)x+24,(float)y+386,170,0xFFD9BE7F,"Direcao do clip:",15);
+		for(int d=0;d<kMislDirectionCount;++d) { int bx=x+205+d*54; AddRect((float)bx,(float)y+380,48,25,d==g_direction?0xFF526A7A:0xFF252E38); AddText((float)bx+8,(float)y+383,40,0xFFEDE7D6,g_dirs[d],14); }
+		const MislMotionClipRange & selected=s.clipRange[g_group][g_phase][g_direction];
+		char trimText[128]; _snprintf_s(trimText,sizeof(trimText),_TRUNCATE,"Fase selecionada: Trim %s | Inicio %d%% (-/+ setas) | Fim %d%% (Ctrl+setas)",selected.enabled?"ON":"OFF",(int)selected.startPercent,(int)selected.endPercent);
+		AddText((float)x+24,(float)y+414,(float)pw-48,0xFFEDE7D6,trimText,15);
+		AddText((float)x+24,(float)y+438,(float)pw-48,0xFF9AA3AD,"Clique no valor Trim para ativar/desativar. Setas ajustam; Ctrl+setas ajusta o fim.",14);
 	}
 	char smooth[96]; _snprintf_s(smooth,sizeof(smooth),_TRUNCATE,"Crossfade de pose na direcao:  -  %.3fs  +",s.directionSmooth);
-	AddText((float)x+24,(float)y+410,550,0xFFD9BE7F,smooth,16);
-	AddText((float)x+24,(float)y+436,(float)pw-210,0xFF9AA3AD,"Clique nos valores +/-; setas alteram; arraste o topo; ESC fecha.",15);
+	AddText((float)x+24,(float)y+462,550,0xFFD9BE7F,smooth,16);
+	AddText((float)x+24,(float)y+488,(float)pw-210,0xFF9AA3AD,"Setas: velocidade/recorte. Arraste o topo; ESC fecha.",15);
 	AddRect((float)(x+pw-170),(float)(y+ph-39),92,27,0xFF31513D); AddText((float)x+pw-157,(float)(y+ph-36),75,0xFFFFFFFF,g_savedFlash?"Guardado":"Guardar",15);
 	AddRect((float)(x+pw-22),(float)(y+ph-22),18,18,0xFF9AA3AD);
 	}
@@ -311,7 +308,7 @@ extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *hwnd,unsigned i
 	if(msg==WM_MOUSEMOVE) {
 		if(g_monitorDragging && (wp&MK_LBUTTON)) { g_monitorX=mx-g_monitorDX; g_monitorY=my-g_monitorDY; if(g_monitorX<0)g_monitorX=0; if(g_monitorY<0)g_monitorY=0; if(g_monitorX+420>g_width)g_monitorX=g_width-420; if(g_monitorY+90>g_height)g_monitorY=g_height-90; }
 		else if(g_dragging && (wp&MK_LBUTTON)) { g_panelX=mx-g_dragDX; g_panelY=my-g_dragDY; if(g_panelX<0)g_panelX=0; if(g_panelY<0)g_panelY=0; if(g_panelX+g_panelW>g_width)g_panelX=g_width-g_panelW; if(g_panelY+g_panelH>g_height)g_panelY=g_height-g_panelH; }
-		else if(g_resizing && (wp&MK_LBUTTON)) { g_panelW=mx-g_panelX; g_panelH=my-g_panelY; if(g_panelW<600)g_panelW=600; if(g_panelH<460)g_panelH=460; if(g_panelX+g_panelW>g_width)g_panelW=g_width-g_panelX; if(g_panelY+g_panelH>g_height)g_panelH=g_height-g_panelY; }
+		else if(g_resizing && (wp&MK_LBUTTON)) { g_panelW=mx-g_panelX; g_panelH=my-g_panelY; if(g_panelW<700)g_panelW=700; if(g_panelH<560)g_panelH=560; if(g_panelX+g_panelW>g_width)g_panelW=g_width-g_panelX; if(g_panelY+g_panelH>g_height)g_panelH=g_height-g_panelY; }
 		else { g_dragging=false; g_resizing=false; g_monitorDragging=false; }
 		return menuOpen||g_monitorDragging;
 	}
@@ -323,6 +320,7 @@ extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *hwnd,unsigned i
 	if(!menuOpen) return false;
 	const int x=g_panelX,y=g_panelY,pw=g_panelW,ph=g_panelH;
 	if(mx<x || mx>x+pw || my<y || my>y+ph) return true;
+	if(my>=y+55 && my<y+76 && mx<x+250) { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionSetBaseGaitWalk(!s.baseGaitWalk); return true; }
 	if(my<y+58) {
 		if(mx>=x+pw-44) { InterlockedExchange(&g_open,0); _MESSAGE("KHA-OS menu: closed by window button"); return true; }
 		if(my>=y+30 && my<=y+57 && mx>=x+pw-185 && mx<=x+pw-40) { const LONG next=InterlockedCompareExchange(&g_monitorOpen,0,0)?0:1; InterlockedExchange(&g_monitorOpen,next); _MESSAGE("KHA-OS live monitor: %s",next?"opened":"closed"); return true; }
@@ -340,9 +338,10 @@ extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *hwnd,unsigned i
 	if(my>=py+23 && my<py+23+kMislPhaseCount*29) {
 		g_phase=(my-(py+23))/29;
 		if(mx>=x+180 && mx<x+380) ChangeValue(false,mx<x+290?-1:1);
-		else if(mx>=x+380) ChangeValue(true,mx<x+475?-1:1);
+		else if(mx>=x+380) { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionClipRange r=s.clipRange[g_group][g_phase][g_direction]; MislMotionSetClipRange(g_group,g_phase,g_direction,!r.enabled,r.startPercent,r.endPercent); }
 		return true;
 	}
-	if(my>=y+405 && my<=y+433) { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionSetDirectionSmooth(s.directionSmooth+(mx<x+300?-0.025f:0.025f)); return true; }
+	if(my>=y+380 && my<=y+405 && mx>=x+205 && mx<x+205+8*54) { g_direction=(mx-(x+205))/54; return true; }
+	if(my>=y+462 && my<=y+486) { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionSetDirectionSmooth(s.directionSmooth+(mx<x+300?-0.025f:0.025f)); return true; }
 	return true;
 }

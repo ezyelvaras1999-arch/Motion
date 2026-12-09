@@ -1,0 +1,31 @@
+MISLMotion LE — Fase 4: locomoção, recorte de clips e monitor
+
+Instala pelo GitHub Actions o artefacto MISLMotionLE-Phase4-LE.zip no MO2, num perfil de teste. Instala à parte o recurso MISL em Data\SKSE\Plugins\MISMotionMatching.misl. O MISL não está incluído no repositório.
+
+Controlo de marcha
+- Por omissão: WASD = Run (trote), Shift+WASD = Sprint. O loop usa a taxa de amostragem do MISL e o multiplicador de velocidade definido no menu.
+- O botão Base gait alterna a marcha sem Shift entre Run e Walk. Walk está ativo e pode ser selecionado sem alterar o comportamento predefinido.
+- A seleção direcional verifica primeiro as diagonais; assim, FL/FR/BL/BR já não são capturadas como F/B.
+- Sprint só possui clips de frente e diagonais dianteiras neste recurso. Nas outras direções, o jogo volta ao grafo vanilla.
+
+Recorte de clip
+- Escolhe um grupo e uma fase (Inicio, Ciclo, Paragem ou Transicao). Escolhe uma das oito direções nos botões F/FL/FR/B/BL/BR/L/R.
+- Clica no indicador Trim da fase selecionada para ligar/desligar o recorte.
+- Setas cima/baixo alteram a percentagem inicial. Ctrl+cima/baixo alteram a percentagem final. A faixa mínima é 5%; os limites são 0–100% dos frames utilizáveis do clip MISL. A configuração é individual para grupo, fase e direção.
+- Setas esquerda/direita ajustam a velocidade da fase. Guardar persiste o INI no perfil.
+- O recorte de Start/Transition/Loop está ligado à amostragem. Idle e Paragem continuam sem reprodução nesta fase, apesar de aceitarem configuração.
+
+Transições e monitor
+- Start/Transition para Loop conserva o blend de poses com mínimo de 300 ms. O ajuste Crossfade controla o blend de mudança de direção.
+- Liga Monitor no painel. Fecha o painel principal: o estado do monitor é preservado; o X do monitor fecha-o. O monitor precisa que KHA-OS continue a enviar RenderFrame, mesmo quando o painel fecha.
+- A janela principal pode ser arrastada e redimensionada pelo canto inferior direito.
+
+Teste sugerido
+1. Carrega um save em terceira pessoa, em local aberto. Testa WASD em oito direções e confirma que as diagonais deixam de usar o clip frontal.
+2. Testa Run→parado, Run→Sprint com Shift e Sprint→Run ao soltar Shift. Observa se o piscar persiste e grava o MISLMotionLE.log.
+3. Compara o Loop a 1.00x e 0.80x. O valor 1.00x segue a taxa MISL; o controlo não deve acelerar gradualmente o loop.
+4. Alterna Base gait Run/Walk e confirma que Walk mostra o seu clip correspondente. Se o Walk estiver ausente no recurso MISL, deve cair para o grafo vanilla.
+5. Testa o Trim num clip Start/Loop: ativa-o, ajusta início e fim, depois desativa-o para comparar. O recorte preserva a taxa de reprodução; apenas remove frames das pontas.
+6. Fecha o painel principal com o monitor ativo e confirma se continua a desenhar. Se desaparecer só quando o próprio KHA-OS for encerrado, o host deixou de chamar RenderFrame; isso limita a persistência nesta integração.
+
+TUDM: o handoff Alt é temporizado segundo as opções Compatibility no INI. Regista o log e indica versão do KHA-OS se o menu/monitor não desenharem.
