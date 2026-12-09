@@ -34,6 +34,9 @@ namespace
 	{
 		std::string id;
 		std::vector<float> poses;
+		std::vector<float> gaitPhase;
+		std::vector<float> contactLeft;
+		std::vector<float> contactRight;
 		unsigned frameCount;
 		float sampleRate;
 		bool loop;
@@ -321,6 +324,123 @@ namespace
 		return 1;
 	}
 
+	bool DecodeClipSignals(HANDLE file, const Json & clip, const Section * sigSection, unsigned frameCount, MotionClip * out)
+	{
+		if(!sigSection || !sigSection->length || !clip.contains("signal_range") || !clip["signal_range"].is_array() || clip["signal_range"].size() != 2) return true;
+		try
+		{
+			const uint64_t offset = clip["signal_range"][0].get<uint64_t>();
+			const uint64_t length = clip["signal_range"][1].get<uint64_t>();
+			if(!length || offset > sigSection->length || length > sigSection->length - offset || length > 4ULL * 1024ULL * 1024ULL) return true;
+			std::vector<char> bytes((size_t)length);
+			if(!ReadAt(file, sigSection->offset + offset, bytes.data(), (DWORD)length)) return true;
+			const Json signals = Json::parse(bytes.begin(), bytes.end());
+			if(signals.contains("draw_curves") && signals["draw_curves"].is_object() &&
+				signals["draw_curves"].contains("phase") && signals["draw_curves"]["phase"].is_array() &&
+				signals["draw_curves"]["phase"].size() == frameCount)
+			{
+				out->gaitPhase.reserve(frameCount);
+				for(const Json & value : signals["draw_curves"]["phase"]) out->gaitPhase.push_back(value.is_number() ? value.get<float>() : 0.0f);
+			}
+			if(signals.contains("contacts") && signals["contacts"].is_array() && signals["contacts"].size() == frameCount)
+			{
+				out->contactLeft.reserve(frameCount); out->contactRight.reserve(frameCount);
+				for(const Json & pair : signals["contacts"])
+				{
+					if(!pair.is_array() || pair.size() < 2) { out->contactLeft.clear(); out->contactRight.clear(); break; }
+					out->contactLeft.push_back(pair[0].is_number() ? pair[0].get<float>() : 0.0f);
+					out->contactRight.push_back(pair[1].is_number() ? pair[1].get<float>() : 0.0f);
+				}
+			}
+		}
+		catch(...) { out->gaitPhase.clear(); out->contactLeft.clear(); out->contactRight.clear(); }
+		return true;
+	}
+
+	float SampleSignal(const std::vector<float> & values, float frame)
+	{
+		if(values.empty()) return 0.0f;
+		if(frame <= 0.0f) return values.front();
+		const unsigned a = (unsigned)frame;
+		if(a + 1 >= values.size()) return values.back();
+		const float t = frame - (float)a;
+		return values[a] + (values[a + 1] - values[a]) * t;
+	}
+
+	float LoopFrameAt(const MotionClip & clip, DWORD start, float speed, const MislMotionClipRange & trim, float offset)
+	{
+		const float maxFrame = (float)(clip.frameCount - 1);
+		const float first = trim.enabled ? maxFrame * trim.startPercent / 100.0f : 0.0f;
+		const float last = trim.enabled ? maxFrame * trim.endPercent / 100.0f : maxFrame;
+		const float span = last - first;
+		if(span < 1.0f || clip.sampleRate <= 0.0f || speed <= 0.0f) return first;
+		float frame = first + (float)(GetTickCount() - start) * 0.001f * clip.sampleRate * speed + offset;
+		frame = first + fmodf(frame - first, span);
+		if(frame < first) frame += span;
+		return frame;
+	}
+
+	float PhaseDistance(float a, float b)
+	{
+		float d = fabsf(a - b);
+		while(d > 2.0f) d -= 2.0f;
+		return d;
+	}
+
+	float FindAlignedLoopOffset(const MotionClip & from, const MotionClip & to, DWORD start, float speed,
+		const MislMotionClipRange & trim, float currentOffset)
+	{
+		if(from.frameCount < 2 || to.frameCount < 2) return 0.0f;
+		const float fromMax = (float)(from.frameCount - 1);
+		const float fromFirst = trim.enabled ? fromMax * trim.startPercent / 100.0f : 0.0f;
+		const float fromSpan = (trim.enabled ? fromMax * trim.endPercent / 100.0f : fromMax) - fromFirst;
+		const float toMax = (float)(to.frameCount - 1);
+		if(fromSpan < 1.0f || toMax < 1.0f) return 0.0f;
+		const float toFirst = trim.enabled ? toMax * trim.startPercent / 100.0f : 0.0f;
+		const float toSpan = (trim.enabled ? toMax * trim.endPercent / 100.0f : toMax) - toFirst;
+		if(toSpan < 1.0f) return 0.0f;
+		const float oldFrame = LoopFrameAt(from, start, speed, trim, currentOffset);
+		const float oldPhase = SampleSignal(from.gaitPhase, oldFrame);
+		const float oldLeft = SampleSignal(from.contactLeft, oldFrame);
+		const float oldRight = SampleSignal(from.contactRight, oldFrame);
+		const bool hasSignals = from.gaitPhase.size() == from.frameCount && to.gaitPhase.size() == to.frameCount;
+		const bool hasContacts = from.contactLeft.size() == from.frameCount && from.contactRight.size() == from.frameCount &&
+			to.contactLeft.size() == to.frameCount && to.contactRight.size() == to.frameCount;
+		const float temporalFraction = (oldFrame - fromFirst) / fromSpan;
+		float bestFrame = toFirst + temporalFraction * toSpan;
+		if(hasSignals)
+		{
+			float bestScore = 1.0e30f;
+			for(unsigned i = 0; i < to.frameCount; ++i)
+			{
+				float score = PhaseDistance(oldPhase, to.gaitPhase[i]);
+				if(hasContacts) score += (fabsf(oldLeft - to.contactLeft[i]) + fabsf(oldRight - to.contactRight[i])) * 1.5f;
+				// Prefer the nearest matching moment when the source phase is repeated.
+				score += fabsf((float)i - (toFirst + temporalFraction * toSpan)) / toMax * 0.05f;
+				if(score < bestScore) { bestScore = score; bestFrame = (float)i; }
+			}
+		}
+		return bestFrame - toFirst;
+	}
+
+	void NeutralizeStrafeComYaw(float * pose, int direction)
+	{
+		if(direction == kForward || direction == kBack) return;
+		// Canonical bone 4 is NPC COM. Remove only its local vertical-axis twist;
+		// retain the clip's lean/roll and all child-bone poses.
+		float * q = pose + 4 * kFloatsPerBone + 3;
+		const float n = sqrtf(q[2] * q[2] + q[3] * q[3]);
+		if(!(n > 0.0001f)) return;
+		const float tz = q[2] / n, tw = q[3] / n;
+		const float x = q[0] * tw - q[1] * tz;
+		const float y = q[0] * tz + q[1] * tw;
+		const float z = q[2] * tw - q[3] * tz;
+		const float w = q[3] * tw + q[2] * tz;
+		const float length = sqrtf(x*x + y*y + z*z + w*w);
+		if(!(length > 0.0001f)) return;
+		q[0] = x / length; q[1] = y / length; q[2] = z / length; q[3] = w / length;
+	}
+
 	const char * DirToken(int dir)
 	{
 		static const char * tokens[kDirs] = { "f", "fl", "fr", "b", "bl", "br", "ll", "rr" };
@@ -330,7 +450,7 @@ namespace
 	bool DecodeClip(HANDLE file, const Json & clip, const Json & skeletonBones,
 		const std::vector<int> & canonicalSource, const std::vector<int> & outputIndices,
 		const std::vector<int> & outputPos, const std::vector<int> & auxPos,
-		const Section & auxSection, const Section & outqSection, const Section & outtSection,
+		const Section & auxSection, const Section & outqSection, const Section & outtSection, const Section * sigSection,
 		const char * id, bool loop, MotionClip * out)
 	{
 		int start = 0, end = 0;
@@ -387,6 +507,7 @@ namespace
 		}
 		}
 		out->id = id; out->poses.swap(poses); out->frameCount = (unsigned)frameCount; out->sampleRate = rate; out->loop = loop;
+		DecodeClipSignals(file, clip, sigSection, out->frameCount, out);
 		return true;
 	}
 
@@ -399,7 +520,7 @@ namespace
 
 	bool LoadOne(HANDLE file, const Json & catalog, const Json & bones, const std::vector<int> & canonicalSource,
 		const std::vector<int> & outputIndices, const std::vector<int> & outputPos, const std::vector<int> & auxPos,
-		const Section & aux, const Section & outq, const Section & outt, int gait, int kind, int dir)
+		const Section & aux, const Section & outq, const Section & outt, const Section * sigs, int gait, int kind, int dir)
 	{
 		const char * gaitName = gait == 0 ? "walk" : (gait == 1 ? "run" : "sprint");
 		const char * roleName = kind == kStart ? "start" : (kind == kLoop ? "loop" : "stop");
@@ -410,17 +531,17 @@ namespace
 		if(!found && kind != kLoop && dir == kRight) { id = std::string("gasp_neutral_") + gaitName + "_" + roleName + "_rl_lfoot"; found = FindClip(catalog["clips"], id); }
 		if(!found) return false;
 		return DecodeClip(file, *found, bones, canonicalSource, outputIndices, outputPos, auxPos,
-			aux, outq, outt, id.c_str(), kind == kLoop, &g_clips[gait][kind][dir]);
+			aux, outq, outt, sigs, id.c_str(), kind == kLoop, &g_clips[gait][kind][dir]);
 	}
 
 	bool LoadTransition(HANDLE file, const Json & catalog, const Json & bones, const std::vector<int> & canonicalSource,
 		const std::vector<int> & outputIndices, const std::vector<int> & outputPos, const std::vector<int> & auxPos,
-		const Section & aux, const Section & outq, const Section & outt, const char * id, MotionClip * out)
+		const Section & aux, const Section & outq, const Section & outt, const Section * sigs, const char * id, MotionClip * out)
 	{
 		const Json * found = FindClip(catalog["clips"], id);
 		if(!found) return false;
 		return DecodeClip(file, *found, bones, canonicalSource, outputIndices, outputPos, auxPos,
-			aux, outq, outt, id, false, out);
+			aux, outq, outt, sigs, id, false, out);
 	}
 
 	void LockSettings() { while(InterlockedExchange(&g_settingsLock, 1)) Sleep(0); }
@@ -539,7 +660,7 @@ namespace
 		const float last = trim.enabled ? maxFrame * trim.endPercent / 100.0f : maxFrame;
 		const float span = last - first;
 		if(span < 1.0f) return false;
-		float frame = first + (float)(GetTickCount() - start) * 0.001f * clip.sampleRate * speed;
+		float frame = first + (float)(GetTickCount() - start) * 0.001f * clip.sampleRate * speed + (clip.loop ? g_loopOffsetFrame : 0.0f);
 		bool finished = false;
 		if(clip.loop)
 		{
@@ -684,6 +805,7 @@ bool MislMotionLoadGround(const char * path, char * error, size_t errorCapacity)
 	if(!ReadSections(file, (uint64_t)size.QuadPart, &sections)) { CloseHandle(file); ErrorText(error, errorCapacity, "invalid MISL section directory"); return false; }
 	const Section * metaSection = FindSection(sections, "META"), * aux = FindSection(sections, "AUXQ"), * outq = FindSection(sections, "OUTQ"), * outt = FindSection(sections, "OUTT");
 	const Section * flag = FindSection(sections, "FLAG"), * yaw = FindSection(sections, "YAWR"), * feat = FindSection(sections, "FEAT");
+	const Section * sigs = FindSection(sections, "SIGS");
 	if(!metaSection || !aux || !outq || !outt || !flag || !yaw || !feat || metaSection->length > 96ULL * 1024ULL * 1024ULL)
 		{ CloseHandle(file); ErrorText(error, errorCapacity, "MISL is missing META or pose sections"); return false; }
 	std::vector<char> jsonBytes;
@@ -750,7 +872,7 @@ bool MislMotionLoadGround(const char * path, char * error, size_t errorCapacity)
 		for(int gait = 0; gait < kGaits; ++gait)
 			for(int dir = 0; dir < (gait == 2 ? 3 : kDirs); ++dir)
 				for(int kind = 0; kind < kStop; ++kind) // stop clips stay unloaded until velocity-aware timing exists.
-					if(LoadOne(file, catalog, bones, canonicalSource, outputIndices, outputPos, auxPos, *aux, *outq, *outt, gait, kind, dir))
+					if(LoadOne(file, catalog, bones, canonicalSource, outputIndices, outputPos, auxPos, *aux, *outq, *outt, sigs, gait, kind, dir))
 					{
 						++loaded;
 						if(kind == kLoop) ++loadedLoops;
@@ -764,7 +886,7 @@ bool MislMotionLoadGround(const char * path, char * error, size_t errorCapacity)
 			"gasp_neutral_transition_sprint_to_run_lfoot"
 		};
 		for(int t = 0; t < kTransitionCount; ++t)
-			if(LoadTransition(file, catalog, bones, canonicalSource, outputIndices, outputPos, auxPos, *aux, *outq, *outt, transitionIds[t], &g_transitions[t])) ++loadedTransitions;
+			if(LoadTransition(file, catalog, bones, canonicalSource, outputIndices, outputPos, auxPos, *aux, *outq, *outt, sigs, transitionIds[t], &g_transitions[t])) ++loadedTransitions;
 	}
 	catch(const std::exception & e)
 	{
@@ -899,14 +1021,21 @@ void MislMotionTick()
 		}
 		if(transition >= 0 && g_transitions[transition].frameCount) {
 			g_phase = kPhaseTransition; g_activeTransition = transition; g_activeKind = kTransitionKind;
+			g_loopOffsetFrame = 0.0f;
 			g_phaseStart = now; ++g_poseKey;
 			g_phaseBlend = 0.12f;
 		} else {
 		MotionClip & start = g_clips[gait][kStart][direction];
 			const bool beginAuthoredStart = g_phase == kPhaseIdle || (gait == 2 && gaitChanged);
-			if(directionOnly) { g_phase = kPhaseLoop; g_activeKind = kLoop; ++g_poseKey; g_phaseBlend = g_directionStepBlendSeconds; }
-			else if(beginAuthoredStart && start.frameCount) { g_phase = kPhaseStart; g_activeKind = kStart; g_phaseStart = now; ++g_poseKey; g_phaseBlend = 0.12f; }
-			else { g_phase = kPhaseLoop; g_activeKind = kLoop; g_phaseStart = now; ++g_poseKey; g_phaseBlend = 0.12f; }
+			if(directionOnly) {
+				const MotionClip & oldLoop = g_clips[gait][kLoop][g_activeDir];
+				const MotionClip & newLoop = g_clips[gait][kLoop][direction];
+				g_loopOffsetFrame = FindAlignedLoopOffset(oldLoop, newLoop, g_phaseStart,
+					settings.speed[group][kMislLoop], settings.clipRange[group][kMislLoop], g_loopOffsetFrame);
+				g_phase = kPhaseLoop; g_activeKind = kLoop; g_phaseStart = now; ++g_poseKey; g_phaseBlend = g_directionStepBlendSeconds;
+			}
+			else if(beginAuthoredStart && start.frameCount) { g_loopOffsetFrame = 0.0f; g_phase = kPhaseStart; g_activeKind = kStart; g_phaseStart = now; ++g_poseKey; g_phaseBlend = 0.12f; }
+			else { g_loopOffsetFrame = 0.0f; g_phase = kPhaseLoop; g_activeKind = kLoop; g_phaseStart = now; ++g_poseKey; g_phaseBlend = 0.12f; }
 			g_activeTransition = -1;
 		}
 		g_activeGait = gait; g_activeDir = direction;
@@ -929,7 +1058,9 @@ void MislMotionTick()
 	if(g_phase == kPhaseStart)
 	{
 		MotionClip & start = g_clips[g_activeGait][kStart][g_activeDir];
-		if(Sample(start, g_phaseStart, g_pose, settings.speed[group][kMislStart], settings.clipRange[group][kMislStart])) { SceneHooksSetPose(true, g_pose, g_poseKey, 0.12f); LogMotionDiagnostic(flags, true, slideVariableFound, false); return; }
+		const bool startPlaying = Sample(start, g_phaseStart, g_pose, settings.speed[group][kMislStart], settings.clipRange[group][kMislStart]);
+		NeutralizeStrafeComYaw(g_pose, g_activeDir);
+		if(startPlaying) { SceneHooksSetPose(true, g_pose, g_poseKey, 0.12f); LogMotionDiagnostic(flags, true, slideVariableFound, false); return; }
 		// Preserve the final authored start pose for one update before the loop.
 		SceneHooksSetPose(true,g_pose,g_poseKey,0.12f);
 		g_phase = kPhaseLoop; g_activeKind = kLoop; g_phaseStart = now; ++g_poseKey;
@@ -937,7 +1068,10 @@ void MislMotionTick()
 		return;
 	}
 	MotionClip & loop = g_clips[g_activeGait][kLoop][g_activeDir];
-	if(Sample(loop, g_phaseStart, g_pose, settings.speed[group][kMislLoop], settings.clipRange[group][kMislLoop])) SceneHooksSetPose(true, g_pose, g_poseKey, g_phaseBlend);
+	if(Sample(loop, g_phaseStart, g_pose, settings.speed[group][kMislLoop], settings.clipRange[group][kMislLoop])) {
+		NeutralizeStrafeComYaw(g_pose, g_activeDir);
+		SceneHooksSetPose(true, g_pose, g_poseKey, g_phaseBlend);
+	}
 	else SceneHooksSetPose(false, NULL, 0, 0.12f);
 	LogMotionDiagnostic(flags, true, slideVariableFound, false);
 }
@@ -1031,7 +1165,10 @@ void MislMotionGetRuntimeInfo(char * out, size_t capacity)
 		const float selectedDuration = (last - first) / (activeClip->sampleRate * speed);
 		const float effectiveDuration = selectedDuration;
 		float elapsed = (float)(GetTickCount() - g_phaseStart) * 0.001f;
-		if(activeClip->loop && effectiveDuration > 0.0f) elapsed = fmodf(elapsed, effectiveDuration);
+		if(activeClip->loop && effectiveDuration > 0.0f && activeClip->sampleRate > 0.0f && speed > 0.0f) {
+			elapsed += g_loopOffsetFrame / (activeClip->sampleRate * speed);
+			elapsed = fmodf(elapsed, effectiveDuration);
+		}
 		if(elapsed < 0.0f) elapsed = 0.0f;
 		if(elapsed > effectiveDuration) elapsed = effectiveDuration;
 		const int progress = effectiveDuration > 0.0f ? (int)(elapsed * 100.0f / effectiveDuration + 0.5f) : 0;
