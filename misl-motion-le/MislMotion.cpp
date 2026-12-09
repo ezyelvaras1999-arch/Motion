@@ -263,7 +263,9 @@ namespace
 		uint64_t featFinite[27] = {};
 		for(int i = 0; i < 27; ++i) { featMin[i] = 1.0e300; featMax[i] = -1.0e300; }
 		const uint64_t chunkSamples = 2048;
-		std::vector<unsigned char> flagBuf, yawBuf, featBuf;\n\t\ttry { flagBuf.resize((size_t)chunkSamples); yawBuf.resize((size_t)chunkSamples * 4); featBuf.resize((size_t)chunkSamples * 108); }\n\t\tcatch(...) { return false; }
+		std::vector<unsigned char> flagBuf, yawBuf, featBuf;
+		try { flagBuf.resize((size_t)chunkSamples); yawBuf.resize((size_t)chunkSamples * 4); featBuf.resize((size_t)chunkSamples * 108); }
+		catch(...) { return false; }
 		for(uint64_t base = 0; base < samples; base += chunkSamples)
 		{
 			const DWORD n = (DWORD)((samples - base) < chunkSamples ? (samples - base) : chunkSamples);

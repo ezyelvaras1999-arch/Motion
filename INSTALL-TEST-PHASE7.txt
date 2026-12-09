@@ -1,0 +1,21 @@
+MISLMotion LE — Fase 7: ossos completos e diagnóstico da física
+
+Compila pelo workflow GitHub “Build MISLMotion LE Phase 7 (Skyrim LE Win32)”. Instala `MISLMotionLE-Phase7-LE.zip` num perfil de teste MO2 e mantém o recurso `MISMotionMatching.misl` em `Data\SKSE\Plugins`. Inicia o jogo e confirma no início do log `Phase 7 full skeleton and physics baseline`.
+
+Ossos
+- O leitor organiza os 99 nomes LE conhecidos primeiro e acrescenta os outros 27 ossos do catálogo MISL. Confirma no log `mapped 126 catalog bones`.
+- Em jogo, procura `MISL bones bound` e `skeleton target refreshed`. O total ligado depende do esqueleto; nós que não existirem são ignorados. Compara o total no esqueleto normal e XP32MSE/XPMSE, sem assumir que o total precisa ser 126.
+- Move o personagem e verifica se o movimento continua sem falhas visuais novas. Esta versão aumenta o conjunto de transformações enviadas, por isso anota quais partes do corpo mudam e se algum osso adicional parece incorreto.
+
+FLAG, YAWR e FEAT
+- No arranque, o log apresenta valores FLAG distintos e contagem dos oito bits, faixa média/mínima/máxima de YAWR e estatísticas das 27 colunas FEAT.
+- Estas linhas são um perfil numérico, não uma interpretação. Guarda o log completo para correlacionar os valores com Start, Loop e mudança de direção antes de ligar os campos à física.
+
+Menu KHA-OS
+- WASD e setas agora têm ações: W/S ou cima/baixo mudam a fase; A/D ou esquerda/direita ajustam o controlo focado.
+- Tab percorre velocidade, Trim início, Trim fim e Smooth; PageUp/PageDown muda grupo; 1-4 seleciona grupo; E liga/desliga o grupo; Enter alterna Trim; F5 guarda; Escape fecha.
+- Smooth começa em 0 ms. O menu consome estas teclas enquanto está aberto porque as usa para editar. Confirma que as teclas mudam valores/fase/grupo e que Escape fecha o painel sem terminares o jogo.
+
+Log: `Documents\My Games\Skyrim\SKSE\MISLMotionLE.log`.
+Não faças alterações manuais ao recurso MISL. Envia o log após uma sessão curta com esqueleto normal e outra com XP32MSE/XPMSE, e descreve qualquer deformação observada.
+
