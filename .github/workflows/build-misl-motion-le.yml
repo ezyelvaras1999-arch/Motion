@@ -1,4 +1,4 @@
-name: Build MISLMotion LE Phase 5 (Skyrim LE Win32)
+name: Build MISLMotion LE Phase 6 (Skyrim LE Win32)
 
 # Corre so quando voce clicar em "Run workflow" na aba Actions.
 on:
@@ -245,7 +245,7 @@ jobs:
             $dll = Get-ChildItem $env:SKSE_ROOT -Recurse -Filter MISLMotionLE.dll -ErrorAction SilentlyContinue | Select-Object -First 1
           }
           if ($dll) {
-            $package = Join-Path $env:GITHUB_WORKSPACE 'package\MISLMotionLE-Phase5'
+            $package = Join-Path $env:GITHUB_WORKSPACE 'package\MISLMotionLE-Phase6'
             $pluginDir = Join-Path $package 'Data\SKSE\Plugins'
             New-Item -ItemType Directory -Force $pluginDir | Out-Null
             Copy-Item $dll.FullName (Join-Path $pluginDir 'MISLMotionLE.dll') -Force
@@ -253,10 +253,10 @@ jobs:
             if (-not (Test-Path $iniSource)) { throw "Default INI missing from repository: $iniSource" }
             Copy-Item $iniSource (Join-Path $pluginDir 'MISLMotionLE.ini') -Force
             if (-not (Test-Path (Join-Path $pluginDir 'MISLMotionLE.ini'))) { throw 'Install package is missing Data\SKSE\Plugins\MISLMotionLE.ini' }
-            Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'INSTALL-TEST-PHASE5.txt') (Join-Path $package 'README.txt') -Force
+            Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'INSTALL-TEST-PHASE6.txt') (Join-Path $package 'README.txt') -Force
             Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'THIRD-PARTY-NOTICES.txt') (Join-Path $package 'THIRD-PARTY-NOTICES.txt') -Force
             Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'misl-motion-le\FREECLIMB-GPL-3.0.txt') (Join-Path $package 'FREECLIMB-GPL-3.0.txt') -Force
-            $installZip = Join-Path $out 'MISLMotionLE-Phase5-LE.zip'
+            $installZip = Join-Path $out 'MISLMotionLE-Phase6-LE.zip'
             Compress-Archive -Path (Join-Path $package '*') -DestinationPath $installZip -CompressionLevel Optimal -Force
             Write-Host "Installable package created: $installZip"
           } else {
@@ -271,7 +271,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: MISLMotionLE-Phase5-LE
+          name: MISLMotionLE-Phase6-LE
           path: out
           if-no-files-found: warn
 
