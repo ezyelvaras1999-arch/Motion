@@ -70,7 +70,7 @@ extern "C"
 	{
 		if(!skse || !info) return false;
 		gLog.OpenRelative(CSIDL_MYDOCUMENTS, PLUGIN_LOG_FILE);
-		_MESSAGE("MISLMotionLE ground prototype (built " __DATE__ " " __TIME__ ")");
+		_MESSAGE("MISLMotionLE Phase 6 full-frame loops, live trim and direction gate (built " __DATE__ " " __TIME__ ")");
 		info->infoVersion = PluginInfo::kInfoVersion;
 		info->name = PLUGIN_NAME;
 		info->version = 2;

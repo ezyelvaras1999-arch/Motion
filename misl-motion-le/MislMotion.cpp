@@ -58,8 +58,12 @@ namespace
 	float g_smoothedDirection = 0.0f, g_directionFrom = 0.0f, g_directionTo = 0.0f;
 	DWORD g_directionBlendStart = 0;
 	float g_directionBlendDuration = 0.0f;
+	float g_directionStepBlendSeconds = 0.12f;
 	int g_directionTarget = -1;
 	bool g_directionInitialized = false;
+	int g_keyboardLatchedDirection = -1;
+	DWORD g_lastKeyboardSeen = 0;
+	bool g_keyboardSourceActive = false;
 	float g_loopOffsetFrame = 0.0f;
 	int g_poseKey = 0;
 	DWORD g_tudmYieldUntil = 0;
@@ -280,8 +284,9 @@ namespace
 		int start = 0, end = 0;
 		if(loop)
 		{
-			if(!ReadJsonArray2(clip, "loop_range", &start, &end)) return false;
-			++end; // MISL loop_range is inclusive.
+			// Match the editor's complete 1x clip preview. loop_range is a shorter
+			// motion-matching candidate window (76 of 140 frames for Neutral Run F).
+			if(!ReadJsonArray2(clip, "frame_range", &start, &end)) return false;
 		}
 		else if(!ReadJsonArray2(clip, "play_range", &start, &end))
 			if(!ReadJsonArray2(clip, "frame_range", &start, &end)) return false;
@@ -437,7 +442,6 @@ namespace
 				if(range.startPercent < 0.0f) range.startPercent = 0.0f; if(range.startPercent > 95.0f) range.startPercent = 95.0f;
 				if(range.endPercent < range.startPercent + 5.0f) range.endPercent = range.startPercent + 5.0f;
 				if(range.endPercent > 100.0f) range.endPercent = 100.0f;
-				if(p == kMislLoop) { g_settings.speed[g][p] = 1.0f; range.enabled = false; range.startPercent = 0.0f; range.endPercent = 100.0f; }
 			}
 		}
 		g_settings.directionSmooth = (float)GetPrivateProfileIntA("Direction", "SmoothMs", 180, g_settingsPath) / 1000.0f;
@@ -463,9 +467,8 @@ namespace
 		for(int g = 0; g < kMislGroupCount; ++g) {
 			WritePrivateProfileStringA(groups[g], "Enabled", g_settings.enabled[g] ? "1" : "0", g_settingsPath);
 			for(int p = 0; p < kMislPhaseCount; ++p) {
-				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sSpeed", phases[p]); _snprintf_s(value, sizeof(value), _TRUNCATE, "%d", p == kMislLoop ? 100 : (int)(g_settings.speed[g][p] * 100.0f + 0.5f)); WritePrivateProfileStringA(groups[g], key, value, g_settingsPath);
-				MislMotionClipRange range = g_settings.clipRange[g][p];
-				if(p == kMislLoop) { range.enabled = false; range.startPercent = 0.0f; range.endPercent = 100.0f; }
+				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sSpeed", phases[p]); _snprintf_s(value, sizeof(value), _TRUNCATE, "%d", (int)(g_settings.speed[g][p] * 100.0f + 0.5f)); WritePrivateProfileStringA(groups[g], key, value, g_settingsPath);
+				const MislMotionClipRange & range = g_settings.clipRange[g][p];
 				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sTrimEnabled", phases[p]); WritePrivateProfileStringA(groups[g], key, range.enabled ? "1" : "0", g_settingsPath);
 				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sTrimStartPct", phases[p]); _snprintf_s(value, sizeof(value), _TRUNCATE, "%d", (int)(range.startPercent + 0.5f)); WritePrivateProfileStringA(groups[g], key, value, g_settingsPath);
 				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sTrimEndPct", phases[p]); _snprintf_s(value, sizeof(value), _TRUNCATE, "%d", (int)(range.endPercent + 0.5f)); WritePrivateProfileStringA(groups[g], key, value, g_settingsPath);
@@ -518,11 +521,22 @@ namespace
 		const bool keyS=(GetAsyncKeyState('S')&0x8000)!=0, keyD=(GetAsyncKeyState('D')&0x8000)!=0;
 		if(keyW||keyA||keyS||keyD) {
 			g_directionSource="WASD";
-			if(keyW&&!keyS) { if(keyA&&!keyD)return kForwardLeft; if(keyD&&!keyA)return kForwardRight; return kForward; }
-			if(keyS&&!keyW) { if(keyA&&!keyD)return kBackLeft; if(keyD&&!keyA)return kBackRight; return kBack; }
-			if(keyA&&!keyD)return kLeft;
-			if(keyD&&!keyA)return kRight;
-			return -1;
+			int direction=-1;
+			if(keyW&&!keyS) { if(keyA&&!keyD)direction=kForwardLeft; else if(keyD&&!keyA)direction=kForwardRight; else direction=kForward; }
+			else if(keyS&&!keyW) { if(keyA&&!keyD)direction=kBackLeft; else if(keyD&&!keyA)direction=kBackRight; else direction=kBack; }
+			else if(keyA&&!keyD) direction=kLeft;
+			else if(keyD&&!keyA) direction=kRight;
+			if(direction>=0) { g_keyboardLatchedDirection=direction; g_lastKeyboardSeen=GetTickCount(); g_keyboardSourceActive=true; }
+			return direction;
+		}
+		const DWORD now=GetTickCount();
+		if(g_keyboardSourceActive) {
+			const DWORD age=now-g_lastKeyboardSeen;
+			if(g_keyboardLatchedDirection>=0 && age<100) { g_directionSource="keyboard-latched"; return g_keyboardLatchedDirection; }
+			if(age<350) { g_directionSource="keyboard-release"; return -1; }
+			// Ignore actor flags for a short release window, even if they briefly
+			// clear and reappear. If movement persists after that, treat it as a gamepad.
+			g_keyboardSourceActive=false; g_keyboardLatchedDirection=-1;
 		}
 		g_directionSource="actor-flags";
 		const bool f = (flags & Engine::kFlag1_MovingForward) != 0, b = (flags & Engine::kFlag1_MovingBack) != 0;
@@ -549,6 +563,7 @@ namespace
 			g_directionInitialized = true; g_directionTarget = target;
 			g_smoothedDirection = g_directionFrom = g_directionTo = targetAngle;
 			g_directionBlendDuration = 0.0f;
+			g_directionStepBlendSeconds = seconds;
 			return target;
 		}
 		if(target != g_directionTarget)
@@ -559,6 +574,8 @@ namespace
 			float delta = g_directionTo - g_directionFrom;
 			while(delta > 4.0f) { g_directionTo -= 8.0f; delta -= 8.0f; }
 			while(delta < -4.0f) { g_directionTo += 8.0f; delta += 8.0f; }
+			const int steps=(int)ceilf(fabsf(delta));
+			g_directionStepBlendSeconds=seconds/(steps>0?steps:1);
 			g_directionBlendStart = now;
 			g_directionBlendDuration = seconds;
 		}
@@ -787,7 +804,7 @@ void MislMotionTick()
 		} else {
 		MotionClip & start = g_clips[gait][kStart][direction];
 			const bool beginAuthoredStart = g_phase == kPhaseIdle || (gait == 2 && gaitChanged);
-			if(directionOnly) { g_phase = kPhaseLoop; g_activeKind = kLoop; ++g_poseKey; g_phaseBlend = settings.directionSmooth; }
+			if(directionOnly) { g_phase = kPhaseLoop; g_activeKind = kLoop; ++g_poseKey; g_phaseBlend = g_directionStepBlendSeconds; }
 			else if(beginAuthoredStart && start.frameCount) { g_phase = kPhaseStart; g_activeKind = kStart; g_phaseStart = now; ++g_poseKey; g_phaseBlend = 0.12f; }
 			else { g_phase = kPhaseLoop; g_activeKind = kLoop; g_phaseStart = now; ++g_poseKey; g_phaseBlend = 0.12f; }
 			g_activeTransition = -1;
@@ -820,8 +837,7 @@ void MislMotionTick()
 		return;
 	}
 	MotionClip & loop = g_clips[g_activeGait][kLoop][g_activeDir];
-	const MislMotionClipRange nativeLoopRange = { false, 0.0f, 100.0f };
-	if(Sample(loop, g_phaseStart, g_pose, 1.0f, nativeLoopRange)) SceneHooksSetPose(true, g_pose, g_poseKey, g_phaseBlend);
+	if(Sample(loop, g_phaseStart, g_pose, settings.speed[group][kMislLoop], settings.clipRange[group][kMislLoop])) SceneHooksSetPose(true, g_pose, g_poseKey, g_phaseBlend);
 	else SceneHooksSetPose(false, NULL, 0, 0.12f);
 	LogMotionDiagnostic(flags, true, slideVariableFound, false);
 }
@@ -907,17 +923,15 @@ void MislMotionGetRuntimeInfo(char * out, size_t capacity)
 	if(activeClip && activeClip->frameCount > 1 && activeClip->sampleRate > 0.0f &&
 		settingGroup >= 0 && settingGroup < kMislGroupCount && settingPhase >= 0 && settingPhase < kMislPhaseCount)
 	{
-		const bool isLoop = settingPhase == kMislLoop;
-		const MislMotionClipRange noTrim = { false, 0.0f, 100.0f };
-		const MislMotionClipRange & trim = isLoop ? noTrim : settings.clipRange[settingGroup][settingPhase];
-		const float speed = isLoop ? 1.0f : settings.speed[settingGroup][settingPhase];
+		const MislMotionClipRange & trim = settings.clipRange[settingGroup][settingPhase];
+		const float speed = settings.speed[settingGroup][settingPhase];
 		const float fullDuration = (float)(activeClip->frameCount - 1) / activeClip->sampleRate;
 		const float first = trim.enabled ? (activeClip->frameCount - 1) * trim.startPercent / 100.0f : 0.0f;
 		const float last = trim.enabled ? (activeClip->frameCount - 1) * trim.endPercent / 100.0f : (float)(activeClip->frameCount - 1);
 		const float selectedDuration = (last - first) / (activeClip->sampleRate * speed);
-		const float effectiveDuration = activeClip->loop ? fullDuration / speed : selectedDuration;
-		_snprintf_s(out, capacity, _TRUNCATE, "%s / %s / %s\n%s\nCiclo base %.2fs | atual %.2fs | Trim %s %.0f-%.0f%%",
-			gaits[g_activeGait], PhaseName(g_phase), dirs[g_activeDir], clip, fullDuration, effectiveDuration,
+		const float effectiveDuration = selectedDuration;
+		_snprintf_s(out, capacity, _TRUNCATE, "%s / %s / %s\n%s\nBase %.2fs | atual %.2fs | %.2fx | Trim %s %.0f-%.0f%%",
+			gaits[g_activeGait], PhaseName(g_phase), dirs[g_activeDir], clip, fullDuration, effectiveDuration, speed,
 			trim.enabled ? "ON" : "OFF", trim.enabled ? trim.startPercent : 0.0f, trim.enabled ? trim.endPercent : 100.0f);
 	}
 	else

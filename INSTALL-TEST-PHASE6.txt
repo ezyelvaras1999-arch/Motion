@@ -1,0 +1,34 @@
+MISLMotion LE — Fase 6: tempo nativo, recorte e mudança direcional
+
+Instala MISLMotionLE-Phase6-LE.zip pelo MO2 num perfil de teste. Instala à parte MISMotionMatching.misl em Data\SKSE\Plugins. Reinicia o jogo para recarregar a DLL e o INI. Confirma a linha inicial do log: deve conter `Phase 6 full-frame loops` e uma hora de build nova.
+
+Direções e ritmo
+- O mapeamento de teclado é W=F, S=B, A=L, D=R; combinações usam diagonais. O plugin mantém a última direção de teclado por pequenas falhas de polling e ignora por pouco tempo os flags laterais antigos depois de largar as teclas. Para gamepad, os flags do jogo continuam como fallback.
+- Sem Shift: Run por omissão; com Shift: Sprint. A opção Base gait alterna Walk/Run para o movimento sem Shift.
+- O Loop Run F usa os 140 frames completos do `frame_range`: 55,60 Hz por 2,50 s, igual à timeline completa do editor. A versão anterior usava apenas 76 frames do `loop_range`, repetindo o clip em 1,35 s. Todos os multiplicadores começam em 1,00x e continuam editáveis no menu.
+- As animações laterais Run são carregadas do recurso quando os clips LL/RR estão presentes. Verifica no monitor se A/D mostra L/R e os nomes `..._ll`/`..._rr`.
+
+Menu e teclado
+- Abre MISL Motion LE em KHA-OS. Enquanto o painel está aberto, o plugin consome mensagens de teclado para evitar que WASD/setas acionem o jogo.
+- Tab percorre velocidade, início do recorte, fim do recorte e smooth. Esquerda/Direita ajustam o controlo focado; Cima/Baixo escolhem a fase; PageUp/PageDown escolhem o grupo; Enter liga/desliga Trim; Escape fecha.
+- Clica uma fase para a selecionar e no valor de velocidade para ajustar com o rato. O botão Guardar grava o INI.
+- O painel é arrastável pelo topo e redimensionável pelo puxador inferior direito.
+
+Recorte
+- A barra de duas pegas edita um intervalo percentual de frames utilizáveis. Arrastar qualquer pega liga Trim automaticamente; a faixa escolhida é comum às oito direções do grupo/fase.
+- Trim toca apenas os frames selecionados à velocidade atual, sem esticar a faixa para preencher a duração original. Por exemplo, 50% de Start toca metade da faixa e entra no Loop mais cedo. Em Loop, recortar 50% resulta num ciclo com metade da duração; a velocidade por frame mantém-se.
+- O botão Guardar grava os ajustes no INI.
+
+Monitor independente
+- Abre Monitor no painel KHA-OS. O monitor é uma janela nativa separada, fica acima do jogo e mantém-se aberta ao fechar o painel ou desligar o KHA-OS. Fecha pelo X próprio da janela. Pode ser movido e redimensionado pela moldura nativa.
+- Para Run F sem recorte e a 1x, confirma `Base 2.50s | atual 2.50s | 1.00x`. Se escolheres 0.80x, o tempo esperado passa a cerca de 3.13s.
+
+Teste e log
+1. Testa W, S, A, D individualmente; depois W+A, W+D, S+A e S+D. No log, W deve apontar F, S B, A L e D R; combinações devem mostrar as diagonais esperadas. Ao largar cada tecla, não deve aparecer outro clip direcional.
+2. Confirma que Run F apresenta 140 frames e 2.50s a 1.00x no log e monitor. Ajusta Loop Speed e confirma que a duração muda proporcionalmente.
+3. Escolhe Start, arrasta uma pega para 50% e confirma que Trim liga, a animação mostra metade dos frames e chega ao Loop mais cedo. Faz também um recorte no Loop para verificar meia duração. Guardar deve manter os valores após reiniciar.
+4. Faz W→W+D e W→D durante o Loop. O monitor/log deve percorrer F→FR→R, e o Smooth não deve alterar Start→Loop.
+5. Com o painel aberto, usa setas/PageUp/PageDown e confirma que não movem o personagem. O log deve conter `KHA-OS input: keyboard message received by plugin WndProc`.
+6. Abre o monitor, fecha o painel e depois o KHA-OS; confirma que a janela independente continua visível.
+
+O log fica em Documents\My Games\Skyrim\SKSE\MISLMotionLE.log. Saltos, vaults, Idle/viradas e reprodução de Stop continuam fora desta fase.
