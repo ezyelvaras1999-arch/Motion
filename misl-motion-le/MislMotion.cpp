@@ -55,6 +55,11 @@ namespace
 	int g_activeTransition = -1;
 	DWORD g_phaseStart = 0;
 	float g_phaseBlend = 0.18f;
+	float g_smoothedDirection = 0.0f, g_directionFrom = 0.0f, g_directionTo = 0.0f;
+	DWORD g_directionBlendStart = 0;
+	float g_directionBlendDuration = 0.0f;
+	int g_directionTarget = -1;
+	bool g_directionInitialized = false;
 	float g_loopOffsetFrame = 0.0f;
 	int g_poseKey = 0;
 	DWORD g_tudmYieldUntil = 0;
@@ -396,9 +401,6 @@ namespace
 			}
 		}
 		g_settings.directionSmooth = 0.18f;
-		g_settings.speed[kMislWalk][kMislLoop] = 0.85f;
-		g_settings.speed[kMislRun][kMislLoop] = 0.65f;
-		g_settings.speed[kMislSprint][kMislLoop] = 0.75f;
 		g_settings.tudmAltHandoff = true;
 		g_settings.tudmHandoffSeconds = 0.85f;
 		g_settings.baseGaitWalk = false;
@@ -435,6 +437,7 @@ namespace
 				if(range.startPercent < 0.0f) range.startPercent = 0.0f; if(range.startPercent > 95.0f) range.startPercent = 95.0f;
 				if(range.endPercent < range.startPercent + 5.0f) range.endPercent = range.startPercent + 5.0f;
 				if(range.endPercent > 100.0f) range.endPercent = 100.0f;
+				if(p == kMislLoop) { g_settings.speed[g][p] = 1.0f; range.enabled = false; range.startPercent = 0.0f; range.endPercent = 100.0f; }
 			}
 		}
 		g_settings.directionSmooth = (float)GetPrivateProfileIntA("Direction", "SmoothMs", 180, g_settingsPath) / 1000.0f;
@@ -460,8 +463,9 @@ namespace
 		for(int g = 0; g < kMislGroupCount; ++g) {
 			WritePrivateProfileStringA(groups[g], "Enabled", g_settings.enabled[g] ? "1" : "0", g_settingsPath);
 			for(int p = 0; p < kMislPhaseCount; ++p) {
-				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sSpeed", phases[p]); _snprintf_s(value, sizeof(value), _TRUNCATE, "%d", (int)(g_settings.speed[g][p] * 100.0f + 0.5f)); WritePrivateProfileStringA(groups[g], key, value, g_settingsPath);
-				const MislMotionClipRange & range = g_settings.clipRange[g][p];
+				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sSpeed", phases[p]); _snprintf_s(value, sizeof(value), _TRUNCATE, "%d", p == kMislLoop ? 100 : (int)(g_settings.speed[g][p] * 100.0f + 0.5f)); WritePrivateProfileStringA(groups[g], key, value, g_settingsPath);
+				MislMotionClipRange range = g_settings.clipRange[g][p];
+				if(p == kMislLoop) { range.enabled = false; range.startPercent = 0.0f; range.endPercent = 100.0f; }
 				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sTrimEnabled", phases[p]); WritePrivateProfileStringA(groups[g], key, range.enabled ? "1" : "0", g_settingsPath);
 				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sTrimStartPct", phases[p]); _snprintf_s(value, sizeof(value), _TRUNCATE, "%d", (int)(range.startPercent + 0.5f)); WritePrivateProfileStringA(groups[g], key, value, g_settingsPath);
 				_snprintf_s(key, sizeof(key), _TRUNCATE, "%sTrimEndPct", phases[p]); _snprintf_s(value, sizeof(value), _TRUNCATE, "%d", (int)(range.endPercent + 0.5f)); WritePrivateProfileStringA(groups[g], key, value, g_settingsPath);
@@ -531,6 +535,45 @@ namespace
 		if(b && !f) return kBack;
 		if(l && !r) return kLeft; if(r && !l) return kRight;
 		return -1;
+	}
+
+	int SmoothDirection(int target, bool enabled, float seconds, DWORD now)
+	{
+		static const int ring[8] = { kForward, kForwardRight, kRight, kBackRight, kBack, kBackLeft, kLeft, kForwardLeft };
+		if(target < 0) { g_directionTarget = -1; g_directionInitialized = false; return target; }
+		int targetStep = 0;
+		for(int i = 0; i < 8; ++i) if(ring[i] == target) { targetStep = i; break; }
+		const float targetAngle = (float)targetStep;
+		if(!g_directionInitialized || !enabled || seconds <= 0.001f)
+		{
+			g_directionInitialized = true; g_directionTarget = target;
+			g_smoothedDirection = g_directionFrom = g_directionTo = targetAngle;
+			g_directionBlendDuration = 0.0f;
+			return target;
+		}
+		if(target != g_directionTarget)
+		{
+			g_directionTarget = target;
+			g_directionFrom = g_smoothedDirection;
+			g_directionTo = targetAngle;
+			float delta = g_directionTo - g_directionFrom;
+			while(delta > 4.0f) { g_directionTo -= 8.0f; delta -= 8.0f; }
+			while(delta < -4.0f) { g_directionTo += 8.0f; delta += 8.0f; }
+			g_directionBlendStart = now;
+			g_directionBlendDuration = seconds;
+		}
+		if(g_directionBlendDuration > 0.001f)
+		{
+			float t = (float)(now - g_directionBlendStart) / (g_directionBlendDuration * 1000.0f);
+			if(t >= 1.0f) { t = 1.0f; g_directionBlendDuration = 0.0f; }
+			if(t < 0.0f) t = 0.0f;
+			const float eased = t * t * (3.0f - 2.0f * t);
+			g_smoothedDirection = g_directionFrom + (g_directionTo - g_directionFrom) * eased;
+		}
+		float wrapped = fmodf(g_smoothedDirection, 8.0f);
+		if(wrapped < 0.0f) wrapped += 8.0f;
+		const int step = ((int)floorf(wrapped + 0.5f)) & 7;
+		return ring[step];
 	}
 
 	bool Eligible(Actor * player, UInt32 flags)
@@ -689,7 +732,7 @@ void MislMotionTick()
 		return;
 	}
 	LogInteropYield(false, NULL);
-	const int direction = GetDirection(flags);
+	const int rawDirection = GetDirection(flags);
 	// User's Skyrim LE control model: WASD is MISL Run (jog), Shift+WASD is
 	// MISL Sprint. Do not select MISL Walk from Skyrim's Walking flag; that flag
 	// is commonly set for ordinary movement and was causing the group swap.
@@ -697,6 +740,8 @@ void MislMotionTick()
 	InterlockedExchange(&g_shiftHeld, shiftHeld ? 1 : 0);
 	int group = shiftHeld ? kMislSprint : (settings.baseGaitWalk ? kMislWalk : kMislRun);
 	int gait = shiftHeld ? 2 : (settings.baseGaitWalk ? 0 : 1);
+	const bool smoothWithinLoop = rawDirection >= 0 && g_phase == kPhaseLoop && g_activeGait == gait && g_activeDir >= 0;
+	const int direction = SmoothDirection(rawDirection, smoothWithinLoop, settings.directionSmooth, now);
 	// This MISL currently has Sprint loops only for forward and forward diagonals.
 	// For other Shift directions release to Skyrim's graph; never substitute Walk/Run
 	// clips under a Sprint input, which looked like a gait blend to the player.
@@ -728,6 +773,7 @@ void MislMotionTick()
 	{
 		const int previousGait = g_activeGait;
 		const bool gaitChanged = previousGait != gait;
+		const bool directionOnly = !gaitChanged && g_phase == kPhaseLoop && g_activeDir >= 0 && g_activeDir != direction;
 		int transition = -1;
 		if(gaitChanged && direction == kForward) {
 			if(previousGait == 1 && gait == 2) transition = kTransRunToSprint;
@@ -737,12 +783,13 @@ void MislMotionTick()
 		if(transition >= 0 && g_transitions[transition].frameCount) {
 			g_phase = kPhaseTransition; g_activeTransition = transition; g_activeKind = kTransitionKind;
 			g_phaseStart = now; ++g_poseKey;
-			g_phaseBlend = settings.directionSmooth;
+			g_phaseBlend = 0.12f;
 		} else {
 		MotionClip & start = g_clips[gait][kStart][direction];
 			const bool beginAuthoredStart = g_phase == kPhaseIdle || (gait == 2 && gaitChanged);
-			if(beginAuthoredStart && start.frameCount) { g_phase = kPhaseStart; g_activeKind = kStart; g_phaseStart = now; ++g_poseKey; g_phaseBlend = settings.directionSmooth; }
-			else { g_phase = kPhaseLoop; g_activeKind = kLoop; g_phaseStart = now; ++g_poseKey; g_phaseBlend = settings.directionSmooth; }
+			if(directionOnly) { g_phase = kPhaseLoop; g_activeKind = kLoop; ++g_poseKey; g_phaseBlend = settings.directionSmooth; }
+			else if(beginAuthoredStart && start.frameCount) { g_phase = kPhaseStart; g_activeKind = kStart; g_phaseStart = now; ++g_poseKey; g_phaseBlend = 0.12f; }
+			else { g_phase = kPhaseLoop; g_activeKind = kLoop; g_phaseStart = now; ++g_poseKey; g_phaseBlend = 0.12f; }
 			g_activeTransition = -1;
 		}
 		g_activeGait = gait; g_activeDir = direction;
@@ -751,30 +798,31 @@ void MislMotionTick()
 	{
 		MotionClip & transition = g_transitions[g_activeTransition];
 		if(Sample(transition,g_phaseStart,g_pose,settings.speed[group][kMislTransition],settings.clipRange[group][kMislTransition])) {
-			SceneHooksSetPose(true,g_pose,g_poseKey,settings.directionSmooth);
+			SceneHooksSetPose(true,g_pose,g_poseKey,0.12f);
 			LogMotionDiagnostic(flags,true,slideVariableFound,false);
 			return;
 		}
 		// Sample has populated the authored final frame. Apply it before switching
 		// pose keys so the following loop crossfade starts from a pose seen in-game.
-		SceneHooksSetPose(true,g_pose,g_poseKey,settings.directionSmooth);
+		SceneHooksSetPose(true,g_pose,g_poseKey,0.12f);
 		g_phase = kPhaseLoop; g_activeKind = kLoop; g_activeTransition = -1; g_phaseStart = now; ++g_poseKey;
-		g_phaseBlend = settings.directionSmooth < 0.30f ? 0.30f : settings.directionSmooth;
+		g_phaseBlend = 0.12f;
 		return;
 	}
 	if(g_phase == kPhaseStart)
 	{
 		MotionClip & start = g_clips[g_activeGait][kStart][g_activeDir];
-		if(Sample(start, g_phaseStart, g_pose, settings.speed[group][kMislStart], settings.clipRange[group][kMislStart])) { SceneHooksSetPose(true, g_pose, g_poseKey, settings.directionSmooth); LogMotionDiagnostic(flags, true, slideVariableFound, false); return; }
+		if(Sample(start, g_phaseStart, g_pose, settings.speed[group][kMislStart], settings.clipRange[group][kMislStart])) { SceneHooksSetPose(true, g_pose, g_poseKey, 0.12f); LogMotionDiagnostic(flags, true, slideVariableFound, false); return; }
 		// Preserve the final authored start pose for one update before the loop.
-		SceneHooksSetPose(true,g_pose,g_poseKey,settings.directionSmooth);
+		SceneHooksSetPose(true,g_pose,g_poseKey,0.12f);
 		g_phase = kPhaseLoop; g_activeKind = kLoop; g_phaseStart = now; ++g_poseKey;
-		g_phaseBlend = settings.directionSmooth < 0.30f ? 0.30f : settings.directionSmooth;
+		g_phaseBlend = 0.12f;
 		return;
 	}
 	MotionClip & loop = g_clips[g_activeGait][kLoop][g_activeDir];
-	if(Sample(loop, g_phaseStart, g_pose, settings.speed[group][kMislLoop], settings.clipRange[group][kMislLoop])) SceneHooksSetPose(true, g_pose, g_poseKey, g_phaseBlend);
-	else SceneHooksSetPose(false, NULL, 0, settings.directionSmooth);
+	const MislMotionClipRange nativeLoopRange = { false, 0.0f, 100.0f };
+	if(Sample(loop, g_phaseStart, g_pose, 1.0f, nativeLoopRange)) SceneHooksSetPose(true, g_pose, g_poseKey, g_phaseBlend);
+	else SceneHooksSetPose(false, NULL, 0, 0.12f);
 	LogMotionDiagnostic(flags, true, slideVariableFound, false);
 }
 
@@ -840,9 +888,38 @@ void MislMotionGetRuntimeInfo(char * out, size_t capacity)
 	const char * gaits[] = { "Walk", "Run", "Sprint" };
 	const char * dirs[] = { "F", "FL", "FR", "B", "BL", "BR", "L", "R" };
 	const char * clip = "-";
+	const MotionClip * activeClip = NULL;
+	int settingGroup = g_activeGait + 1;
+	int settingPhase = g_activeKind;
 	if(g_phase == kPhaseTransition && g_activeTransition >= 0 && g_activeTransition < kTransitionCount)
-		clip = g_transitions[g_activeTransition].id.c_str();
+	{
+		activeClip = &g_transitions[g_activeTransition];
+		clip = activeClip->id.c_str();
+		settingPhase = kMislTransition;
+	}
 	else if(g_activeKind >= 0 && g_activeKind < kKinds)
-		clip = g_clips[g_activeGait][g_activeKind][g_activeDir].id.c_str();
-	_snprintf_s(out, capacity, _TRUNCATE, "%s / %s / %s\n%s", gaits[g_activeGait], PhaseName(g_phase), dirs[g_activeDir], clip);
+	{
+		activeClip = &g_clips[g_activeGait][g_activeKind][g_activeDir];
+		clip = activeClip->id.c_str();
+	}
+	MislMotionSettings settings;
+	LockSettings(); settings = g_settings; UnlockSettings();
+	if(activeClip && activeClip->frameCount > 1 && activeClip->sampleRate > 0.0f &&
+		settingGroup >= 0 && settingGroup < kMislGroupCount && settingPhase >= 0 && settingPhase < kMislPhaseCount)
+	{
+		const bool isLoop = settingPhase == kMislLoop;
+		const MislMotionClipRange noTrim = { false, 0.0f, 100.0f };
+		const MislMotionClipRange & trim = isLoop ? noTrim : settings.clipRange[settingGroup][settingPhase];
+		const float speed = isLoop ? 1.0f : settings.speed[settingGroup][settingPhase];
+		const float fullDuration = (float)(activeClip->frameCount - 1) / activeClip->sampleRate;
+		const float first = trim.enabled ? (activeClip->frameCount - 1) * trim.startPercent / 100.0f : 0.0f;
+		const float last = trim.enabled ? (activeClip->frameCount - 1) * trim.endPercent / 100.0f : (float)(activeClip->frameCount - 1);
+		const float selectedDuration = (last - first) / (activeClip->sampleRate * speed);
+		const float effectiveDuration = activeClip->loop ? fullDuration / speed : selectedDuration;
+		_snprintf_s(out, capacity, _TRUNCATE, "%s / %s / %s\n%s\nCiclo base %.2fs | atual %.2fs | Trim %s %.0f-%.0f%%",
+			gaits[g_activeGait], PhaseName(g_phase), dirs[g_activeDir], clip, fullDuration, effectiveDuration,
+			trim.enabled ? "ON" : "OFF", trim.enabled ? trim.startPercent : 0.0f, trim.enabled ? trim.endPercent : 100.0f);
+	}
+	else
+		_snprintf_s(out, capacity, _TRUNCATE, "%s / %s / %s\n%s", gaits[g_activeGait], PhaseName(g_phase), dirs[g_activeDir], clip);
 }

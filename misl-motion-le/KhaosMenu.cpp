@@ -60,9 +60,16 @@ LRESULT CALLBACK MonitorWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		HFONT font=CreateFontA(19,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,"Segoe UI");
 		HGDIOBJ old=font?SelectObject(dc,font):NULL; const char * title="MISL MOTION - LIVE MONITOR"; TextOutA(dc,14,10,title,(int)strlen(title));
 		if(old) SelectObject(dc,old); if(font) DeleteObject(font);
-		SetTextColor(dc,RGB(237,231,214)); char runtime[256]={0}; MislMotionGetRuntimeInfo(runtime,sizeof(runtime));
+		SetTextColor(dc,RGB(237,231,214)); char runtime[512]={0}; MislMotionGetRuntimeInfo(runtime,sizeof(runtime));
 		char * second=strchr(runtime,'\n');
-		if(second) { *second++=0; TextOutA(dc,14,46,runtime,(int)strlen(runtime)); SetTextColor(dc,RGB(154,163,173)); TextOutA(dc,14,72,second,(int)strlen(second)); }
+		if(second) {
+			*second++=0;
+			char * third=strchr(second,'\n');
+			if(third) *third++=0;
+			TextOutA(dc,14,46,runtime,(int)strlen(runtime));
+			SetTextColor(dc,RGB(154,163,173)); TextOutA(dc,14,72,second,(int)strlen(second));
+			if(third) TextOutA(dc,14,98,third,(int)strlen(third));
+		}
 		else TextOutA(dc,14,52,runtime,(int)strlen(runtime));
 		EndPaint(hwnd,&ps); return 0;
 	}
@@ -73,7 +80,7 @@ DWORD WINAPI MonitorWindowThread(LPVOID)
 	const char * cls="MISLMotionLE_MonitorWindow";
 	WNDCLASSEXA wc={sizeof(wc)}; wc.lpfnWndProc=MonitorWndProc; wc.hInstance=GetModuleHandleA(NULL); wc.lpszClassName=cls; wc.hCursor=LoadCursor(NULL,IDC_ARROW); wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
 	RegisterClassExA(&wc);
-	g_monitorHwnd=CreateWindowExA(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,cls,"MISL Motion Live Monitor",WS_OVERLAPPED|WS_CAPTION|WS_THICKFRAME|WS_SYSMENU,80,80,510,155,NULL,NULL,wc.hInstance,NULL);
+	g_monitorHwnd=CreateWindowExA(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,cls,"MISL Motion Live Monitor",WS_OVERLAPPED|WS_CAPTION|WS_THICKFRAME|WS_SYSMENU,80,80,560,185,NULL,NULL,wc.hInstance,NULL);
 	if(!g_monitorHwnd) { _MESSAGE("MISL monitor: independent window creation failed (%u)",GetLastError()); return 0; }
 	SetTimer(g_monitorHwnd,1,100,NULL);
 	if(InterlockedCompareExchange(&g_monitorOpen,0,0)) ShowWindow(g_monitorHwnd,SW_SHOWNOACTIVATE);
@@ -186,6 +193,7 @@ void AddText(float x,float y,float maxWidth,DWORD color,const char *text,float p
 }
 void ChangeValue(bool duration,int delta)
 {
+	if(g_phase==kMislLoop) return; // loops always keep authored timing.
 	MislMotionSettings s; MislMotionGetSettings(&s);
 	if(!duration) MislMotionSetPhaseSpeed(g_group,g_phase,s.speed[g_group][g_phase]+delta*0.05f);
 	else { MislMotionClipRange r=s.clipRange[g_group][g_phase]; float first=r.startPercent,last=r.endPercent; if(g_editFocus==2) last+=delta; else first+=delta; MislMotionSetClipRange(g_group,g_phase,r.enabled,first,last); }
@@ -312,22 +320,27 @@ extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,
 			const int rowY=py+23+p*29;
 			if(p==g_phase) AddRect((float)(x+18),(float)rowY,(float)(pw-36),27,0xFF344657);
 			AddText((float)x+26,(float)rowY+4,165,0xFFEDE7D6,g_phases[p],17);
-			char value[64]; _snprintf_s(value,sizeof(value),_TRUNCATE,"- %.2fx +",s.speed[g_group][p]); AddText((float)x+205,(float)rowY+4,165,g_editFocus==0&&p==g_phase?0xFFD9BE7F:0xFFEDE7D6,value,17);
+			char value[64]; if(p==kMislLoop) strcpy_s(value,"NATIVO"); else _snprintf_s(value,sizeof(value),_TRUNCATE,"- %.2fx +",s.speed[g_group][p]); AddText((float)x+205,(float)rowY+4,165,g_editFocus==0&&p==g_phase?0xFFD9BE7F:0xFFEDE7D6,value,17);
 		}
 		const MislMotionClipRange & selected=s.clipRange[g_group][g_phase];
 		const float trackX=(float)x+125.0f, trackW=(float)pw-170.0f, trackY=(float)y+414.0f;
 		const float left=trackX+trackW*selected.startPercent/100.0f, right=trackX+trackW*selected.endPercent/100.0f;
-		AddText((float)x+24,(float)y+385,400,0xFFD9BE7F,"Recorte comum a todas as direcoes",16);
-		AddRect(trackX,trackY-2,trackW,5,0xFF555B63);
-		AddRect(left,trackY-3,right-left,7,selected.enabled?0xFFD99CE5:0xFF89919A);
-		AddCircle(left,trackY,12,0xFF222830); AddCircle(left,trackY,8,0xFFD99CE5);
-		AddCircle(right,trackY,12,0xFF222830); AddCircle(right,trackY,8,0xFFD99CE5);
-		char trimText[128]; _snprintf_s(trimText,sizeof(trimText),_TRUNCATE,"Trim %s     Inicio %d%%                         Fim %d%%",selected.enabled?"ON":"OFF",(int)selected.startPercent,(int)selected.endPercent);
-		AddText((float)x+24,(float)y+438,(float)pw-48,0xFFEDE7D6,trimText,15);
-		AddText((float)x+24,(float)y+462,(float)pw-48,0xFF9AA3AD,"Tab foco: velocidade / inicio / fim / smooth. Enter liga/desliga Trim.",13);
-		if(g_editFocus==1 || g_editFocus==2) AddRect((float)(g_editFocus==1?left-2:right-2),trackY-13,4,26,0xFFFFFFFF);
+		if(g_phase==kMislLoop) {
+			AddText((float)x+24,(float)y+385,500,0xFFD9BE7F,"Loop: faixa completa e velocidade nativa",16);
+			AddText((float)x+24,(float)y+438,(float)pw-48,0xFF9AA3AD,"Trim e escala temporal ficam disponiveis para Start/Stop/Transition.",14);
+		} else {
+			AddText((float)x+24,(float)y+385,400,0xFFD9BE7F,"Recorte comum a todas as direcoes",16);
+			AddRect(trackX,trackY-2,trackW,5,0xFF555B63);
+			AddRect(left,trackY-3,right-left,7,selected.enabled?0xFFD99CE5:0xFF89919A);
+			AddCircle(left,trackY,12,0xFF222830); AddCircle(left,trackY,8,0xFFD99CE5);
+			AddCircle(right,trackY,12,0xFF222830); AddCircle(right,trackY,8,0xFFD99CE5);
+			char trimText[128]; _snprintf_s(trimText,sizeof(trimText),_TRUNCATE,"Trim %s     Inicio %d%%                         Fim %d%%",selected.enabled?"ON":"OFF",(int)selected.startPercent,(int)selected.endPercent);
+			AddText((float)x+24,(float)y+438,(float)pw-48,0xFFEDE7D6,trimText,15);
+			AddText((float)x+24,(float)y+462,(float)pw-48,0xFF9AA3AD,"Tab foco: velocidade / inicio / fim / smooth. Enter liga/desliga Trim.",13);
+			if(g_editFocus==1 || g_editFocus==2) AddRect((float)(g_editFocus==1?left-2:right-2),trackY-13,4,26,0xFFFFFFFF);
+		}
 	}
-	char smooth[96]; _snprintf_s(smooth,sizeof(smooth),_TRUNCATE,"Crossfade de pose na direcao:  -  %.3fs  +",s.directionSmooth);
+	char smooth[96]; _snprintf_s(smooth,sizeof(smooth),_TRUNCATE,"Smooth direcional (W -> WR -> R):  -  %.3fs  +",s.directionSmooth);
 	AddText((float)x+24,(float)y+488,550,g_editFocus==3?0xFFD9BE7F:0xFF9AA3AD,smooth,16);
 	AddText((float)x+24,(float)y+514,(float)pw-210,0xFF9AA3AD,"Arraste o topo para mover; canto inferior para redimensionar; ESC fecha.",14);
 	AddRect((float)(x+pw-170),(float)(y+ph-39),92,27,0xFF31513D); AddText((float)x+pw-157,(float)(y+ph-36),75,0xFFFFFFFF,g_savedFlash?"Guardado":"Guardar",15);
@@ -372,7 +385,7 @@ extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *hwnd,unsigned i
 			else ChangeSmooth(d);
 			return true;
 		}
-		if(wp==VK_RETURN || wp==VK_SPACE) { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionClipRange r=s.clipRange[g_group][g_phase]; MislMotionSetClipRange(g_group,g_phase,!r.enabled,r.startPercent,r.endPercent); return true; }
+		if(wp==VK_RETURN || wp==VK_SPACE) { if(g_phase!=kMislLoop) { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionClipRange r=s.clipRange[g_group][g_phase]; MislMotionSetClipRange(g_group,g_phase,!r.enabled,r.startPercent,r.endPercent); } return true; }
 		// Keep gameplay keys, including WASD, from leaking through while this editor is open.
 		return true;
 	}
@@ -413,12 +426,12 @@ extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *hwnd,unsigned i
 		if(mx>=x+180 && mx<x+380) { g_editFocus=0; ChangeValue(false,mx<x+290?-1:1); }
 		return true;
 	}
-	if(my>=y+400 && my<=y+428 && mx>=x+125 && mx<x+pw-45) {
+	if(g_phase!=kMislLoop && my>=y+400 && my<=y+428 && mx>=x+125 && mx<x+pw-45) {
 		MislMotionSettings s; MislMotionGetSettings(&s); MislMotionClipRange r=s.clipRange[g_group][g_phase];
 		const float left=(float)(x+125)+(float)(pw-170)*r.startPercent/100.0f, right=(float)(x+125)+(float)(pw-170)*r.endPercent/100.0f;
 		g_trimDragging=fabsf((float)mx-left)<=fabsf((float)mx-right)?0:1; g_editFocus=g_trimDragging+1; SetTrimHandleFromX(mx); return true;
 	}
-	if(my>=y+432 && my<=y+458) { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionClipRange r=s.clipRange[g_group][g_phase]; MislMotionSetClipRange(g_group,g_phase,!r.enabled,r.startPercent,r.endPercent); return true; }
+	if(my>=y+432 && my<=y+458) { if(g_phase!=kMislLoop) { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionClipRange r=s.clipRange[g_group][g_phase]; MislMotionSetClipRange(g_group,g_phase,!r.enabled,r.startPercent,r.endPercent); } return true; }
 	if(my>=y+488 && my<=y+512) { g_editFocus=3; MislMotionSettings s; MislMotionGetSettings(&s); MislMotionSetDirectionSmooth(s.directionSmooth+(mx<x+300?-0.025f:0.025f)); return true; }
 	return true;
 }
