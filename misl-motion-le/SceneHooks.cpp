@@ -71,9 +71,11 @@ namespace
 	// =============================================================================================
 	SceneTickCallback	g_tickCb = NULL;
 	volatile LONG		g_inPose = 0;
-	int					g_boneEntry[99];
-	unsigned			g_boneNode[99];				// o no de cada osso no momento da ligacao (0 = so entrada)
-	float				g_rest[99 * 10];
+	volatile LONG		g_boneCount = 0;
+	char				g_boneNames[kSceneMaxBones][128];
+	int					g_boneEntry[kSceneMaxBones];
+	unsigned			g_boneNode[kSceneMaxBones];				// o no de cada osso no momento da ligacao (0 = so entrada)
+	float				g_rest[kSceneMaxBones * 10];
 	volatile LONG		g_restReady = 0;
 
 	int					g_poseMode = 1;				// 1 = locais antes da passagem (novo); 0 = mundo depois da passagem (antigo)
@@ -81,16 +83,16 @@ namespace
 
 	// pedido do jogo (escrito por SceneHooksSetPose) e a pose final deste quadro
 	volatile LONG		g_reqActive = 0;
-	float				g_reqPose[99 * 10];
+	float				g_reqPose[kSceneMaxBones * 10];
 	int					g_reqKey = 0;
 	float				g_reqBlend = 0.15f;
 	int					g_curKey = -1;
 	bool				g_haveOut = false;
-	float				g_out[99 * 10], g_xfFrom[99 * 10];
+	float				g_out[kSceneMaxBones * 10], g_xfFrom[kSceneMaxBones * 10];
 	float				g_xfT = 1.0f, g_xfDur = 0.15f, g_weightRaw = 0.0f;
 	volatile LONG		g_frameActive = 0;
 	float				g_frameWeight = 0.0f;
-	float			g_folOut[99 * 10];
+	float			g_folOut[kSceneMaxBones * 10];
 	float			g_folWeight = 0.0f;
 	volatile LONG	g_folFrame = 0;
 	LARGE_INTEGER		g_qpcFreq, g_qpcLast;
@@ -101,8 +103,8 @@ namespace
 	struct Tr { float r[9]; float t[3]; float s; };		// NiTransform: rotacao 3x3 (linhas), translacao, escala
 
 	// o que foi escrito por ultimo em cada osso e o que o motor tinha antes (para nao misturar a nossa propria escrita)
-	Tr					g_written[99], g_native[99];
-	bool				g_writtenValid[99];
+	Tr					g_written[kSceneMaxBones], g_native[kSceneMaxBones];
+	bool				g_writtenValid[kSceneMaxBones];
 
 	// estatisticas por tipo de passagem (para o log)
 	volatile LONG		g_passApplied[kKinds];
@@ -231,7 +233,7 @@ namespace
 
 	bool FinitePose(const float * p)
 	{
-		for(int i = 0; i < 99 * 10; ++i) if(!(p[i] == p[i]) || p[i] > 1e6f || p[i] < -1e6f) return false;
+		for(int i = 0; i < g_boneCount * 10; ++i) if(!(p[i] == p[i]) || p[i] > 1e6f || p[i] < -1e6f) return false;
 		return true;
 	}
 
@@ -252,7 +254,7 @@ namespace
 	// Mistura duas poses de 99 ossos (rotacao: slerp; translacao e escala: linear).
 	void BlendPoses(const float * a, const float * b, float t, float * out)
 	{
-		for(int i = 0; i < 99; ++i)
+		for(int i = 0; i < g_boneCount; ++i)
 		{
 			const float * pa = a + i * 10, * pb = b + i * 10;
 			float * po = out + i * 10;
@@ -359,7 +361,7 @@ namespace
 	bool BindingStillValid(unsigned entries, unsigned count)
 	{
 		if(!ReadableMem(entries, count * 0x78)) return false;
-		for(int b = 0; b < 99; ++b)
+		for(int b = 0; b < g_boneCount; ++b)
 		{
 			const int idx = g_boneEntry[b];
 			if(idx < 0) continue;
@@ -375,10 +377,10 @@ namespace
 	{
 		if(entry < 0 || (unsigned)entry >= count) return false;
 		const unsigned chars = *(const unsigned *)(entries + (unsigned)entry * 0x78 + 0x74);
-		if(!chars || !ReadableMem(chars, 48)) return false;
-		const char * expected = fc::canonicalBoneNames[bone].data();
-		const size_t length = fc::canonicalBoneNames[bone].size();
-		return length > 0 && length < 48 && _strnicmp((const char *)chars, expected, length) == 0 && ((const char *)chars)[length] == 0;
+		if(!chars || !ReadableMem(chars, 128)) return false;
+		const char * expected = g_boneNames[bone];
+		const size_t length = strlen(expected);
+		return length > 0 && length < 128 && _strnicmp((const char *)chars, expected, length) == 0 && ((const char *)chars)[length] == 0;
 	}
 
 	// XP32/XPMSE and other extended rigs can rebuild the flattened entry nodes
@@ -390,22 +392,22 @@ namespace
 	{
 		if(!ReadableMem(entries, count * 0x78)) return false;
 		bool namesMatch = true;
-		for(int bone = 0; bone < 99; ++bone)
+		for(int bone = 0; bone < g_boneCount; ++bone)
 			if(g_boneEntry[bone] >= 0 && !EntryHasBoneName(entries, count, bone, g_boneEntry[bone])) { namesMatch = false; break; }
 
 		unsigned rebound = 0;
 		if(!namesMatch)
 		{
-			int map[99];
+			int map[kSceneMaxBones];
 			rebound = MapBonesByName(entries, count, map);
 			static const int required[] = { 4, 5, 6, 7, 8, 9, 10, 11, 24, 25, 26 };
 			for(size_t i = 0; i < sizeof(required) / sizeof(required[0]); ++i)
 				if(map[required[i]] < 0) return false;
-			for(int bone = 0; bone < 99; ++bone) { g_boneEntry[bone] = map[bone]; g_writtenValid[bone] = false; }
+			for(int bone = 0; bone < g_boneCount; ++bone) { g_boneEntry[bone] = map[bone]; g_writtenValid[bone] = false; }
 		}
 
 		unsigned nodesChanged = 0;
-		for(int bone = 0; bone < 99; ++bone)
+		for(int bone = 0; bone < g_boneCount; ++bone)
 		{
 			const int idx = g_boneEntry[bone];
 			if(idx < 0) { if(g_boneNode[bone]) { g_boneNode[bone] = 0; g_writtenValid[bone] = false; ++nodesChanged; } continue; }
@@ -430,7 +432,7 @@ namespace
 		unsigned wrote = 0;
 		static const int probeBones[] = { 4, 5, 6, 7, 8, 9, 10, 11, 24, 25, 26, 35, 36 };
 	const bool logProbe = InterlockedCompareExchange(&g_retargetProbeLogged, 1, 0) == 0;
-		for(int b = 0; b < 99; ++b)
+		for(int b = 0; b < g_boneCount; ++b)
 		{
 			const int idx = g_boneEntry[b];
 			if(idx < 0) continue;
@@ -458,7 +460,7 @@ namespace
 					const float * authored = g_out + b * 10;
 					const float * reference = g_rest + b * 10;
 					_MESSAGE("MISL retarget probe: bone=%s nativeQ=(%.5f,%.5f,%.5f,%.5f) restQ=(%.5f,%.5f,%.5f,%.5f) sampledQ=(%.5f,%.5f,%.5f,%.5f) nativeT=(%.3f,%.3f,%.3f) restT=(%.3f,%.3f,%.3f) sampledT=(%.3f,%.3f,%.3f) weight=%.2f",
-						fc::canonicalBoneNames[b].data(),
+						g_boneNames[b],
 						(double)nativeQ[0], (double)nativeQ[1], (double)nativeQ[2], (double)nativeQ[3],
 						(double)reference[3], (double)reference[4], (double)reference[5], (double)reference[6],
 						(double)authored[3], (double)authored[4], (double)authored[5], (double)authored[6],
@@ -484,7 +486,7 @@ namespace
 	unsigned CountOverwritten(unsigned entries)
 	{
 		unsigned bad = 0;
-		for(int b = 0; b < 99; ++b)
+		for(int b = 0; b < g_boneCount; ++b)
 		{
 			const int idx = g_boneEntry[b];
 			if(idx < 0 || !g_writtenValid[b]) continue;
@@ -500,10 +502,10 @@ namespace
 	struct FolTarget
 	{
 		unsigned		actor, root, flat;
-		int				boneEntry[99];
-		unsigned		boneNode[99];
-		Tr				written[99], native[99];
-		bool			writtenValid[99];
+		int				boneEntry[kSceneMaxBones];
+		unsigned		boneNode[kSceneMaxBones];
+		Tr				written[kSceneMaxBones], native[kSceneMaxBones];
+		bool			writtenValid[kSceneMaxBones];
 		volatile LONG	on, busy;
 		bool			bound;
 	};
@@ -523,7 +525,7 @@ namespace
 
 		unsigned entries, count;
 		if(!FlatArray(flat, &entries, &count) || !ReadableMem(entries, count * 0x78)) return false;
-		for(int b = 0; b < 99; ++b)
+		for(int b = 0; b < g_boneCount; ++b)
 		{
 			const int idx = f.boneEntry[b];
 			if(idx < 0) continue;
@@ -531,10 +533,10 @@ namespace
 		}
 		if(InterlockedCompareExchange(&f.busy, 1, 0) != 0) return false;
 
-		float out[99 * 10];
+		float out[kSceneMaxBones * 10];
 		memcpy(out, g_folOut, sizeof(out));
 		const float w = g_folWeight;
-		for(int b = 0; b < 99; ++b)
+		for(int b = 0; b < g_boneCount; ++b)
 		{
 			const int idx = f.boneEntry[b];
 			if(idx < 0) continue;
@@ -569,7 +571,7 @@ namespace
 		if(now - g_lastStatLog < 1000) return;
 		g_lastStatLog = now;
 		unsigned bound = 0;
-		for(int b = 0; b < 99; ++b) if(g_boneEntry[b] >= 0) ++bound;
+		for(int b = 0; b < g_boneCount; ++b) if(g_boneEntry[b] >= 0) ++bound;
 		_MESSAGE("pose: mode %d, weight %.2f, %u bones bound | passes posed (down/sel/rigid/transform/world): %ld/%ld/%ld/%ld/%ld | overwritten by the engine after the pass: %ld/%ld/%ld/%ld/%ld",
 				 g_poseMode, (double)g_frameWeight, bound,
 				 g_passApplied[kDownward], g_passApplied[kSelected], g_passApplied[kRigid], g_passApplied[kTransform], g_passApplied[kWorld],
@@ -635,7 +637,7 @@ namespace
 	{
 		int boneOfEntry[1024];
 		for(unsigned i = 0; i < count; ++i) boneOfEntry[i] = -1;
-		for(int b = 0; b < 99; ++b)
+		for(int b = 0; b < g_boneCount; ++b)
 			if(g_boneEntry[b] >= 0 && (unsigned)g_boneEntry[b] < count) boneOfEntry[g_boneEntry[b]] = b;
 
 		Tr root;
@@ -862,10 +864,10 @@ namespace
 	void FillBoneNodes(unsigned flat)
 	{
 		unsigned entries, count;
-		for(int b = 0; b < 99; ++b) { g_boneNode[b] = 0; g_writtenValid[b] = false; }
+		for(int b = 0; b < g_boneCount; ++b) { g_boneNode[b] = 0; g_writtenValid[b] = false; }
 		if(!flat || !FlatArray(flat, &entries, &count) || !ReadableMem(entries, count * 0x78)) return;
 
-		for(int b = 0; b < 99; ++b)
+		for(int b = 0; b < g_boneCount; ++b)
 		{
 			const int idx = g_boneEntry[b];
 			if(idx < 0 || (unsigned)idx >= count) { g_boneEntry[b] = -1; continue; }
@@ -875,26 +877,26 @@ namespace
 		}
 	}
 
-	// Liga os ossos canonicos do FreeClimb as entradas da tabela achatada, pelo nome (sem distinguir maiusculas). Ficam de
+	// Liga os ossos do catalogo MISL as entradas da tabela achatada, pelo nome (sem distinguir maiusculas). Ficam de
 	// fora os ossos que o motor controla (raiz, folhas auxiliares, equipamento, camaras). Devolve quantos ficaram ligados.
 	//
-	// UMA passagem pelas entradas. Antes eram 99 ossos x n entradas, com duas chamadas a VirtualQuery (ReadableMem) em cada
+	// UMA passagem pelas entradas. Cada entrada e validada uma unica vez.
 	// comparacao: num esqueleto de 640 entradas (CME, SOS, Devourment...) sao dezenas de milhares de chamadas, segundos na
 	// thread principal ao carregar no salto - o jogo parecia bloqueado. Agora cada entrada e validada uma unica vez.
 	unsigned MapBonesByName(unsigned entries, unsigned n, int * map)
 	{
 		static const int engineOwned[] = { 0, 1, 2, 3, 33, 34, 42, 43, 60, 61, 62, 63, 64, 65, 66, 97, 98 };
-		const char * names[99];
-		unsigned lens[99];
-		bool want[99];
-		for(int b = 0; b < 99; ++b)
+		const char * names[kSceneMaxBones];
+		unsigned lens[kSceneMaxBones];
+		bool want[kSceneMaxBones];
+		for(int b = 0; b < g_boneCount; ++b)
 		{
 			map[b] = -1;
 			want[b] = true;
 			for(size_t k = 0; k < sizeof(engineOwned) / sizeof(engineOwned[0]); ++k) if(engineOwned[k] == b) want[b] = false;
-			names[b] = fc::canonicalBoneNames[b].data();
+			names[b] = g_boneNames[b];
 			lens[b] = names[b] ? (unsigned)strlen(names[b]) : 0;
-			if(!names[b] || lens[b] == 0 || lens[b] > 47) want[b] = false;
+			if(!names[b] || lens[b] == 0 || lens[b] > 127) want[b] = false;
 		}
 
 		if(!ReadableMem(entries, n * 0x78)) return 0;					// a tabela inteira, de uma vez
@@ -903,12 +905,12 @@ namespace
 		for(unsigned i = 0; i < n; ++i)
 		{
 			const unsigned chars = *(const unsigned *)(entries + i * 0x78 + 0x74);
-			if(!chars || !ReadableMem(chars, 48)) continue;
+			if(!chars || !ReadableMem(chars, 128)) continue;
 			const char * s = (const char *)chars;
-			for(int b = 0; b < 99; ++b)
+			for(int b = 0; b < g_boneCount; ++b)
 			{
 				if(!want[b]) continue;
-				if(_strnicmp(s, names[b], 47) == 0 && s[lens[b]] == 0) { map[b] = (int)i; want[b] = false; ++bound; }
+				if(_strnicmp(s, names[b], lens[b]) == 0 && s[lens[b]] == 0) { map[b] = (int)i; want[b] = false; ++bound; }
 			}
 		}
 		return bound;
@@ -932,7 +934,7 @@ void SceneHooksBindBones(const int * entryIndex)
 	InterlockedExchange(&g_retargetProbeLogged, 0);
 	for(int spin = 0; spin < 200 && InterlockedCompareExchange(&g_inPose, 1, 0) != 0; ++spin) Sleep(1);
 	unsigned bound = 0;
-	for(int b = 0; b < 99; ++b)
+	for(int b = 0; b < g_boneCount; ++b)
 	{
 		g_boneEntry[b] = entryIndex[b];
 		if(entryIndex[b] >= 0) ++bound;
@@ -940,19 +942,41 @@ void SceneHooksBindBones(const int * entryIndex)
 	FillBoneNodes(g_playerFlat);
 	InterlockedExchange(&g_inPose, 0);
 
-	memcpy(g_rest, fc::canonicalBoneRest.data(), sizeof(g_rest));
+	memset(g_rest, 0, sizeof(g_rest));
+	memcpy(g_rest, fc::canonicalBoneRest.data(), sizeof(fc::canonicalBoneRest));
 	g_restReady = 1;
 	unsigned withNode = 0;
-	for(int b = 0; b < 99; ++b) if(g_boneEntry[b] >= 0 && g_boneNode[b]) ++withNode;
-	_MESSAGE("pose engine: %u of 99 canonical bones are bound to flat-table entries (%u of them have a scene node); authored rest pose %s",
-			 bound, withNode, g_restReady ? "loaded" : "NOT available");
+	for(int b = 0; b < g_boneCount; ++b) if(g_boneEntry[b] >= 0 && g_boneNode[b]) ++withNode;
+	_MESSAGE("pose engine: %u of %d catalog bones are bound to flat-table entries (%u of them have a scene node); rest pose %s",
+			 bound, (int)g_boneCount, withNode, g_restReady ? "loaded" : "NOT available");
+}
+
+bool SceneHooksConfigureBoneCatalog(int boneCount, const char * const * names, const float * restPose)
+{
+	if(boneCount < 1 || boneCount > kSceneMaxBones || !names || !restPose) return false;
+	for(int b = 0; b < boneCount; ++b) if(!names[b] || !names[b][0] || strlen(names[b]) >= sizeof(g_boneNames[b])) return false;
+	bool locked = false;
+	for(int spin = 0; spin < 200; ++spin) { if(InterlockedCompareExchange(&g_inPose, 1, 0) == 0) { locked = true; break; } Sleep(1); }
+	if(!locked) return false;
+	memset(g_boneNames, 0, sizeof(g_boneNames));
+	memset(g_boneEntry, 0xFF, sizeof(g_boneEntry));
+	memset(g_boneNode, 0, sizeof(g_boneNode));
+	memset(g_writtenValid, 0, sizeof(g_writtenValid));
+	memset(g_rest, 0, sizeof(g_rest));
+	for(int b = 0; b < boneCount; ++b) strcpy_s(g_boneNames[b], names[b]);
+	memcpy(g_rest, restPose, (size_t)boneCount * 10 * sizeof(float));
+	InterlockedExchange(&g_boneCount, boneCount);
+	InterlockedExchange(&g_restReady, 1);
+	InterlockedExchange(&g_inPose, 0);
+	_MESSAGE("pose engine: MISL catalog configured with %d bones; live scene nodes will be matched by name", boneCount);
+	return true;
 }
 
 void SceneHooksSetPose(bool active, const float * pose990, int key, float blendSeconds)
 {
 	if(active && pose990)
 	{
-		memcpy(g_reqPose, pose990, sizeof(g_reqPose));
+		memcpy(g_reqPose, pose990, (size_t)g_boneCount * 10 * sizeof(float));
 		g_reqKey = key;
 		g_reqBlend = blendSeconds;
 	}
@@ -962,7 +986,7 @@ void SceneHooksSetPose(bool active, const float * pose990, int key, float blendS
 int SceneHooksBoundBones()
 {
 	int n = 0;
-	for(int b = 0; b < 99; ++b) if(g_boneEntry[b] >= 0) ++n;
+	for(int b = 0; b < g_boneCount; ++b) if(g_boneEntry[b] >= 0) ++n;
 	return n;
 }
 
@@ -1060,28 +1084,26 @@ bool SceneHooksRefreshTarget()
 
 	// liga os ossos canonicos as entradas, pelo nome (sem distinguir maiusculas)
 	const DWORD tBind = GetTickCount();
-	int map[99];
+	int map[kSceneMaxBones];
 	MapBonesByName(entries, n, map);
 
 	// trocar tudo de uma vez, sem a thread do esqueleto estar a meio de uma pose
 	for(int spin = 0; spin < 200 && InterlockedCompareExchange(&g_inPose, 1, 0) != 0; ++spin) Sleep(1);
 	unsigned bound = 0;
-	for(int bone = 0; bone < 99; ++bone) { g_boneEntry[bone] = map[bone]; if(map[bone] >= 0) ++bound; }
-	memcpy(g_rest, fc::canonicalBoneRest.data(), sizeof(g_rest));
-	InterlockedExchange(&g_restReady, 1);
+	for(int bone = 0; bone < g_boneCount; ++bone) { g_boneEntry[bone] = map[bone]; if(map[bone] >= 0) ++bound; }
 	g_playerRoot = root;
 	g_playerFlat = flat;
 	FillBoneNodes(flat);
 	InterlockedExchange(&g_fault, 0);
 	InterlockedExchange(&g_inPose, 0);
 
-	_MESSAGE("pose engine: skeleton target refreshed - root %08X, flat table %08X (%u entries), %u of 99 bones bound (%lu ms)", root, flat, n, bound, (unsigned long)(GetTickCount() - tBind));
+	_MESSAGE("pose engine: skeleton target refreshed - root %08X, flat table %08X (%u entries), %u of %d MISL bones bound (%lu ms)", root, flat, n, bound, (int)g_boneCount, (unsigned long)(GetTickCount() - tBind));
 	static const int coreBones[] = { 4, 5, 24, 25, 26, 6, 7, 8, 9, 10, 11 };
 	for(size_t i = 0; i < sizeof(coreBones) / sizeof(coreBones[0]); ++i)
 	{
 		const int bone = coreBones[i];
 		_MESSAGE("pose engine: core bone %d (%s) -> entry %d, scene node %08X", bone,
-			fc::canonicalBoneNames[bone].data(), g_boneEntry[bone], g_boneNode[bone]);
+			g_boneNames[bone], g_boneEntry[bone], g_boneNode[bone]);
 	}
 	return bound > 0;
 }
@@ -1129,7 +1151,7 @@ bool SceneHooksBindFollower(int slot, void * actorPtr)
 	unsigned entries, n;
 	if(!FlatArray(flat, &entries, &n) || !ReadableMem(entries, n * 0x78)) return false;
 
-	int map[99];
+	int map[kSceneMaxBones];
 	const unsigned bound = MapBonesByName(entries, n, map);
 	if(bound < 40) { _MESSAGE("follower %d: only %u bones matched - not binding", slot, bound); return false; }
 
@@ -1137,7 +1159,7 @@ bool SceneHooksBindFollower(int slot, void * actorPtr)
 	for(int spin = 0; spin < 200 && InterlockedCompareExchange(&f.busy, 1, 0) != 0; ++spin) Sleep(1);
 	f.on = 0;
 	f.bound = false;
-	for(int b = 0; b < 99; ++b)
+	for(int b = 0; b < g_boneCount; ++b)
 	{
 		f.boneEntry[b] = map[b]; f.boneNode[b] = 0; f.writtenValid[b] = false;
 		if(map[b] < 0) continue;
@@ -1149,7 +1171,7 @@ bool SceneHooksBindFollower(int slot, void * actorPtr)
 	f.bound = true;
 	InterlockedExchange(&f.busy, 0);
 
-	_MESSAGE("follower %d: skeleton bound - root %08X, flat table %08X, %u of 99 bones", slot, root, flat, bound);
+	_MESSAGE("follower %d: skeleton bound - root %08X, flat table %08X, %u of %d MISL bones", slot, root, flat, bound, (int)g_boneCount);
 	return true;
 }
 
@@ -1165,7 +1187,7 @@ void SceneHooksUnbindFollower(int slot)
 void SceneHooksFollowerPose(int slot, bool on)
 {
 	if(slot < 0 || slot > 2) return;
-	if(!on) for(int b = 0; b < 99; ++b) g_fol[slot].writtenValid[b] = false;
+	if(!on) for(int b = 0; b < g_boneCount; ++b) g_fol[slot].writtenValid[b] = false;
 	g_fol[slot].on = on ? 1 : 0;
 }
 
@@ -1173,6 +1195,8 @@ bool SceneHooksFollowerBound(int slot)
 {
 	return slot >= 0 && slot <= 2 && g_fol[slot].bound;
 }
+
+
 
 
 

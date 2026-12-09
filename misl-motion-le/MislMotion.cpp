@@ -23,7 +23,7 @@
 namespace
 {
 	using Json = nlohmann::json;
-	enum { kGaits = 3, kKinds = 3, kDirs = 8, kBones = 99, kFloatsPerBone = 10 };
+	enum { kGaits = 3, kKinds = 3, kDirs = 8, kBones = 126, kFloatsPerBone = 10 };
 	enum Kind { kStart, kLoop, kStop };
 	enum Direction { kForward, kForwardLeft, kForwardRight, kBack, kBackLeft, kBackRight, kLeft, kRight };
 	enum PlayerPhase { kPhaseIdle, kPhaseStart, kPhaseLoop, kPhaseStop, kPhaseTransition };
@@ -249,6 +249,53 @@ namespace
 		return NULL;
 	}
 
+	// Baseline the raw per-sample fields before assigning semantics to them.
+	// This records distributions only; it deliberately does not treat FEAT columns
+	// as foot contacts or YAWR as actor heading without evidence from the format.
+	bool ProfilePhysicsSections(HANDLE file, const Section & flag, const Section & yaw, const Section & feat, uint64_t samples)
+	{
+		if(flag.length != samples || yaw.length != samples * 4 || feat.length != samples * 108) return false;
+		uint64_t flagCounts[256] = {};
+		uint64_t flagBits[8] = {};
+		uint64_t yawFinite = 0, yawInvalid = 0;
+		double yawMin = 1.0e300, yawMax = -1.0e300, yawSum = 0.0;
+		double featMin[27], featMax[27], featSum[27] = {};
+		uint64_t featFinite[27] = {};
+		for(int i = 0; i < 27; ++i) { featMin[i] = 1.0e300; featMax[i] = -1.0e300; }
+		const uint64_t chunkSamples = 2048;
+		std::vector<unsigned char> flagBuf, yawBuf, featBuf;\n\t\ttry { flagBuf.resize((size_t)chunkSamples); yawBuf.resize((size_t)chunkSamples * 4); featBuf.resize((size_t)chunkSamples * 108); }\n\t\tcatch(...) { return false; }
+		for(uint64_t base = 0; base < samples; base += chunkSamples)
+		{
+			const DWORD n = (DWORD)((samples - base) < chunkSamples ? (samples - base) : chunkSamples);
+			if(!ReadAt(file, flag.offset + base, flagBuf.data(), n) ||
+				!ReadAt(file, yaw.offset + base * 4, yawBuf.data(), n * 4) ||
+				!ReadAt(file, feat.offset + base * 108, featBuf.data(), n * 108)) return false;
+			for(DWORD s = 0; s < n; ++s)
+			{
+				const unsigned char bits = flagBuf[s]; ++flagCounts[bits];
+				for(int bit = 0; bit < 8; ++bit) if(bits & (1u << bit)) ++flagBits[bit];
+				float y = 0.0f; memcpy(&y, yawBuf.data() + (size_t)s * 4, 4);
+				if(y == y && fabsf(y) < 1.0e20f) { if(y < yawMin) yawMin = y; if(y > yawMax) yawMax = y; yawSum += y; ++yawFinite; } else ++yawInvalid;
+				for(int column = 0; column < 27; ++column)
+				{
+					float v = 0.0f; memcpy(&v, featBuf.data() + ((size_t)s * 27 + column) * 4, 4);
+					if(v == v && fabsf(v) < 1.0e20f) { if(v < featMin[column]) featMin[column] = v; if(v > featMax[column]) featMax[column] = v; featSum[column] += v; ++featFinite[column]; }
+				}
+			}
+		}
+		unsigned uniqueFlags = 0;
+		for(int value = 0; value < 256; ++value) if(flagCounts[value]) ++uniqueFlags;
+		_MESSAGE("MISL physics baseline: FLAG has %u distinct byte values across %llu samples", uniqueFlags, (unsigned long long)samples);
+		for(int value = 0; value < 256; ++value) if(flagCounts[value]) _MESSAGE("MISL FLAG value 0x%02X: %llu samples", value, (unsigned long long)flagCounts[value]);
+		for(int bit = 0; bit < 8; ++bit) _MESSAGE("MISL FLAG bit %d: set in %llu samples", bit, (unsigned long long)flagBits[bit]);
+		if(yawFinite) _MESSAGE("MISL YAWR raw float profile: finite=%llu invalid=%llu min=%.6f max=%.6f mean=%.6f (units not assumed)", (unsigned long long)yawFinite, (unsigned long long)yawInvalid, yawMin, yawMax, yawSum / (double)yawFinite);
+		else _MESSAGE("MISL YAWR raw float profile: no finite values (%llu invalid)", (unsigned long long)yawInvalid);
+		for(int column = 0; column < 27; ++column)
+			if(featFinite[column]) _MESSAGE("MISL FEAT[%02d] raw float profile: finite=%llu min=%.6f max=%.6f mean=%.6f", column, (unsigned long long)featFinite[column], featMin[column], featMax[column], featSum[column] / (double)featFinite[column]);
+			else _MESSAGE("MISL FEAT[%02d] raw float profile: no finite values", column);
+		return true;
+	}
+
 	bool ReadJsonArray2(const Json & object, const char * key, int * a, int * b)
 	{
 		if(!object.contains(key) || !object[key].is_array() || object[key].size() != 2) return false;
@@ -405,7 +452,7 @@ namespace
 				g_settings.clipRange[g][p].endPercent = 100.0f;
 			}
 		}
-		g_settings.directionSmooth = 0.18f;
+		g_settings.directionSmooth = 0.0f;
 		g_settings.tudmAltHandoff = true;
 		g_settings.tudmHandoffSeconds = 0.85f;
 		g_settings.baseGaitWalk = false;
@@ -444,7 +491,7 @@ namespace
 				if(range.endPercent > 100.0f) range.endPercent = 100.0f;
 			}
 		}
-		g_settings.directionSmooth = (float)GetPrivateProfileIntA("Direction", "SmoothMs", 180, g_settingsPath) / 1000.0f;
+		g_settings.directionSmooth = (float)GetPrivateProfileIntA("Direction", "SmoothMs", 0, g_settingsPath) / 1000.0f;
 		g_settings.baseGaitWalk = GetPrivateProfileIntA("Controls", "BaseGaitWalk", 0, g_settingsPath) != 0;
 		g_settings.tudmAltHandoff = GetPrivateProfileIntA("Compatibility", "TUDMAltHandoff", 1, g_settingsPath) != 0;
 		g_settings.tudmHandoffSeconds = (float)GetPrivateProfileIntA("Compatibility", "TUDMAltHandoffMs", 850, g_settingsPath) / 1000.0f;
@@ -618,13 +665,16 @@ bool MislMotionLoadGround(const char * path, char * error, size_t errorCapacity)
 	std::vector<Section> sections;
 	if(!ReadSections(file, (uint64_t)size.QuadPart, &sections)) { CloseHandle(file); ErrorText(error, errorCapacity, "invalid MISL section directory"); return false; }
 	const Section * metaSection = FindSection(sections, "META"), * aux = FindSection(sections, "AUXQ"), * outq = FindSection(sections, "OUTQ"), * outt = FindSection(sections, "OUTT");
-	if(!metaSection || !aux || !outq || !outt || metaSection->length > 96ULL * 1024ULL * 1024ULL)
+	const Section * flag = FindSection(sections, "FLAG"), * yaw = FindSection(sections, "YAWR"), * feat = FindSection(sections, "FEAT");
+	if(!metaSection || !aux || !outq || !outt || !flag || !yaw || !feat || metaSection->length > 96ULL * 1024ULL * 1024ULL)
 		{ CloseHandle(file); ErrorText(error, errorCapacity, "MISL is missing META or pose sections"); return false; }
 	std::vector<char> jsonBytes;
 	try { jsonBytes.resize((size_t)metaSection->length); }
 	catch(...) { CloseHandle(file); ErrorText(error, errorCapacity, "not enough memory for MISL catalog"); return false; }
 	if(!ReadAt(file, metaSection->offset, jsonBytes.data(), (DWORD)metaSection->length))
 		{ CloseHandle(file); ErrorText(error, errorCapacity, "could not read MISL catalog"); return false; }
+	if(!ProfilePhysicsSections(file, *flag, *yaw, *feat, report.sampleCount))
+		_MESSAGE("MISL physics baseline: could not profile FLAG/YAWR/FEAT; pose loading will continue");
 
 	unsigned loaded = 0, loadedLoops = 0, loadedSprintLoops = 0, loadedTransitions = 0;
 	try
@@ -640,10 +690,42 @@ bool MislMotionLoadGround(const char * path, char * error, size_t errorCapacity)
 		int auxIndex = 0;
 		for(size_t i = 0; i < bones.size(); ++i) if(outputPos[i] < 0) auxPos[i] = auxIndex++;
 		if(auxIndex != 113) throw std::runtime_error("unsupported MISL auxiliary quaternion layout");
-		for(int b = 0; b < kBones; ++b)
+		std::vector<char> sourceUsed(bones.size(), 0);
+		const size_t canonicalCount = fc::canonicalBoneNames.size();
+		for(size_t b = 0; b < canonicalCount; ++b)
 			for(size_t src = 0; src < bones.size(); ++src)
-				if(bones[src].value("name", std::string()) == fc::canonicalBoneNames[b]) { canonicalSource[b] = (int)src; break; }
-		for(int b = 0; b < kBones; ++b) if(canonicalSource[b] < 0) throw std::runtime_error("MISL skeleton does not match the LE canonical rig");
+				if(!sourceUsed[src] && bones[src].value("name", std::string()) == fc::canonicalBoneNames[b]) { canonicalSource[b] = (int)src; sourceUsed[src] = 1; break; }
+		for(size_t src = 0, outBone = canonicalCount; src < bones.size() && outBone < (size_t)kBones; ++src)
+			if(!sourceUsed[src]) { canonicalSource[outBone++] = (int)src; sourceUsed[src] = 1; }
+		for(int b = 0; b < kBones; ++b) if(canonicalSource[b] < 0) throw std::runtime_error("could not construct the complete MISL bone catalog");
+
+		// Preserve the proven 99-bone LE ordering, then append every remaining
+		// MISL node. Runtime binding is by name, so rigs may omit any node safely.
+		std::vector<std::string> orderedBoneNames(kBones);
+		std::vector<const char *> orderedBoneNamePtrs(kBones);
+		std::vector<float> boneRest((size_t)kBones * kFloatsPerBone, 0.0f);
+		for(int b = 0; b < kBones; ++b)
+		{
+			const int src = canonicalSource[b];
+			orderedBoneNames[b] = bones[(size_t)src].value("name", std::string());
+			if(orderedBoneNames[b].empty()) throw std::runtime_error("MISL skeleton contains an unnamed bone");
+			orderedBoneNamePtrs[b] = orderedBoneNames[b].c_str();
+			float * rest = &boneRest[(size_t)b * kFloatsPerBone];
+			if((size_t)b < canonicalCount)
+				memcpy(rest, fc::canonicalBoneRest[(size_t)b].data(), kFloatsPerBone * sizeof(float));
+			else
+			{
+				const Json & position = bones[(size_t)src]["position"];
+				const Json & scale = bones[(size_t)src]["scale"];
+				if(!position.is_array() || position.size() != 3 || !scale.is_array() || scale.size() != 3)
+					throw std::runtime_error("MISL auxiliary bone rest transform is invalid");
+				for(int axis = 0; axis < 3; ++axis) { rest[axis] = position[axis].get<float>(); rest[7 + axis] = scale[axis].get<float>(); }
+				rest[6] = 1.0f;
+			}
+		}
+		if(!SceneHooksConfigureBoneCatalog(kBones, orderedBoneNamePtrs.data(), boneRest.data()))
+			throw std::runtime_error("could not configure the complete MISL bone catalog in the pose engine");
+		_MESSAGE("MISL skeleton: mapped %u catalog bones (99 known LE names plus %u additional MISL nodes)", kBones, kBones - (unsigned)canonicalCount);
 		const uint64_t sampleCount = report.sampleCount;
 		if(aux->length != sampleCount * 904 || outq->length != sampleCount * 104 || outt->length != sampleCount * 156)
 			throw std::runtime_error("pose section widths changed");
@@ -937,3 +1019,6 @@ void MislMotionGetRuntimeInfo(char * out, size_t capacity)
 	else
 		_snprintf_s(out, capacity, _TRUNCATE, "%s / %s / %s\n%s", gaits[g_activeGait], PhaseName(g_phase), dirs[g_activeDir], clip);
 }
+
+
+

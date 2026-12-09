@@ -9,6 +9,8 @@
 // Nao alteram nada: contam as chamadas e chamam a funcao original com os mesmos argumentos.
 #pragma once
 
+enum { kSceneMaxBones = 160 };
+
 // Instala os 16 interceptadores (vtables de NiNode, BSFadeNode, BSFlattenedBoneTree, NiAVObject).
 void InstallSceneHooks();
 
@@ -27,7 +29,11 @@ void SceneHooksSetExitBlend(float seconds);
 // Liga os ossos canonicos (99 posicoes: indice da entrada da tabela achatada, -1 = nenhuma).
 void SceneHooksBindBones(const int * entryIndex);
 
-// O jogo entrega, a cada atualizacao, a pose FINAL de 99 ossos x 10 floats (osso 0 = enquadramento do corpo).
+// Configura a ordem do catalogo MISL usada nos buffers de pose. Ossos que
+// nao existam no rig Skyrim atual permanecem sem ligacao e sao ignorados.
+bool SceneHooksConfigureBoneCatalog(int boneCount, const char * const * names, const float * restPose);
+
+// O jogo entrega, a cada atualizacao, a pose FINAL do catalogo x 10 floats (osso 0 = enquadramento do corpo).
 // 'key' identifica o movimento: quando muda, faz-se uma fusao de 'blendSeconds' da pose anterior para a nova.
 // active=false: a ultima pose desvanece-se para a do motor.
 void SceneHooksSetPose(bool active, const float * pose990, int key, float blendSeconds);
@@ -50,7 +56,7 @@ bool SceneHooksRefreshTarget();
 // (mantida por compatibilidade; o teste de poses do passo 17 foi retirado)
 void SceneHooksStartPoseTest();
 
-// Quantos dos 99 ossos canonicos estao ligados ao esqueleto do jogador (para o menu).
+// Quantos ossos do catalogo estao ligados ao esqueleto do jogador (para o menu).
 int SceneHooksBoundBones();
 
 // ---- seguidores: a pose do jogador aplicada ao esqueleto de outros atores (slots 0..2) ----

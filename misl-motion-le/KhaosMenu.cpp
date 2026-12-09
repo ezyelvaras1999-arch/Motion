@@ -336,7 +336,7 @@ extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,
 	}
 	char smooth[96]; _snprintf_s(smooth,sizeof(smooth),_TRUNCATE,"Smooth direcional (W -> WR -> R):  -  %.3fs  +",s.directionSmooth);
 	AddText((float)x+24,(float)y+488,550,g_editFocus==3?0xFFD9BE7F:0xFF9AA3AD,smooth,16);
-	AddText((float)x+24,(float)y+514,(float)pw-210,0xFF9AA3AD,"Arraste o topo para mover; canto inferior para redimensionar; ESC fecha.",14);
+	AddText((float)x+24,(float)y+514,(float)pw-210,0xFF9AA3AD,"W/S fase  A/D editar  1-4 grupo  E ativar  F5 guardar  Esc fechar",14);
 	AddRect((float)(x+pw-170),(float)(y+ph-39),92,27,0xFF31513D); AddText((float)x+pw-157,(float)(y+ph-36),75,0xFFFFFFFF,g_savedFlash?"Guardado":"Guardar",15);
 	AddRect((float)(x+pw-30),(float)(y+ph-30),28,28,0xFF344657);
 	AddRect((float)(x+pw-16),(float)(y+ph-24),2,14,0xFFD9BE7F);
@@ -367,7 +367,16 @@ extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *hwnd,unsigned i
 	if(menuOpen && (msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN)) {
 		if(!g_keyRouteLogged) { _MESSAGE("KHA-OS input: keyboard message received by plugin WndProc"); g_keyRouteLogged=true; }
 		if(wp==VK_ESCAPE) { InterlockedExchange(&g_open,0); _MESSAGE("KHA-OS menu: closed by Escape; independent monitor preserved"); return true; }
+		if(wp>='1' && wp<='4') { g_group=(int)(wp-'1'); return true; }
+		if(wp=='E') { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionSetGroupEnabled(g_group,!s.enabled[g_group]); return true; }
+		if(wp==VK_F5) { MislMotionSaveSettings(); g_savedFlash=true; _MESSAGE("KHA-OS menu: settings saved from keyboard"); return true; }
 		if(wp==VK_TAB) { g_editFocus=(g_editFocus+1)%4; return true; }
+		// WASD mirrors the arrow-key controls while the panel is open. The
+		// panel previously swallowed these keys without giving them an action.
+		if(wp=='W') wp=VK_UP;
+		else if(wp=='S') wp=VK_DOWN;
+		else if(wp=='A') wp=VK_LEFT;
+		else if(wp=='D') wp=VK_RIGHT;
 		if(wp==VK_PRIOR) { g_group=(g_group+kMislGroupCount-1)%kMislGroupCount; return true; }
 		if(wp==VK_NEXT) { g_group=(g_group+1)%kMislGroupCount; return true; }
 		if(wp==VK_UP) { g_phase=(g_phase+kMislPhaseCount-1)%kMislPhaseCount; return true; }
