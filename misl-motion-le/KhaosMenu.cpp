@@ -17,12 +17,14 @@ const DWORD kFvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1;
 struct Vertex { float x,y,z,rhw; DWORD color; float u,v; };
 volatile LONG g_open = 0;
 volatile LONG g_hosted = 0;
+volatile LONG g_lastHostRenderTick = 0;
 volatile LONG g_monitorOpen = 0;
 HWND g_monitorHwnd = NULL;
 HANDLE g_monitorThread = NULL;
 int g_group = kMislRun, g_phase = kMislLoop;
 int g_editFocus = 0; // 0=speed, 1=trim start, 2=trim end, 3=direction smooth
-volatile LONG g_uiLock = 0;
+CRITICAL_SECTION g_uiCriticalSection;
+volatile LONG g_uiCriticalSectionState = 0;
 int g_width = 0, g_height = 0;
 int g_panelX = 0, g_panelY = 0, g_panelW = 700, g_panelH = 560;
 int g_dragDX = 0, g_dragDY = 0;
@@ -41,7 +43,14 @@ const char *g_groups[] = { "Parado / viradas", "Walk (base opcional)", "Run (tro
 const char *g_phases[] = { "Inicio", "Ciclo", "Paragem", "Transicao" };
 
 // Keep compatibility with the older Windows SDK shipped in the Skyrim LE build chain.
-struct UiLock { UiLock() { while(InterlockedExchange(&g_uiLock,1)) Sleep(0); } ~UiLock() { InterlockedExchange(&g_uiLock,0); } };
+// A critical section supports same-thread reentry from Direct3D window messages.
+void EnsureUiCriticalSection()
+{
+	const LONG state = InterlockedCompareExchange(&g_uiCriticalSectionState, 1, 0);
+	if(state == 0) { InitializeCriticalSection(&g_uiCriticalSection); InterlockedExchange(&g_uiCriticalSectionState, 2); }
+	else while(InterlockedCompareExchange(&g_uiCriticalSectionState, 0, 0) != 2) Sleep(0);
+}
+struct UiLock { UiLock() { EnsureUiCriticalSection(); EnterCriticalSection(&g_uiCriticalSection); } ~UiLock() { LeaveCriticalSection(&g_uiCriticalSection); } };
 
 const UINT kMonitorSetOpen = WM_APP + 0x341;
 LRESULT CALLBACK MonitorWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -252,14 +261,19 @@ extern "C" __declspec(dllexport) bool KHAOS_Query(KHAOS_PluginInfo *info)
 }
 extern "C" __declspec(dllexport) void KHAOS_SetHosted(bool hosted)
 {
+	UiLock lock;
 	const LONG oldHosted=InterlockedExchange(&g_hosted,hosted?1:0);
 	if(oldHosted!=(hosted?1:0)) _MESSAGE("KHA-OS API: host %s",hosted?"attached":"detached");
-	if(!hosted && InterlockedExchange(&g_open,0)) _MESSAGE("KHA-OS menu: closed by host detach");
+	if(!hosted) {
+		if(InterlockedExchange(&g_open,0)) _MESSAGE("KHA-OS menu: closed by host detach");
+		g_mouseCapturedByUi=false; g_dragging=false; g_resizing=false; g_trimDragging=-1;
+	}
 }
 extern "C" __declspec(dllexport) void KHAOS_ToggleMenu() { KhaosMenuToggle(); }
 extern "C" __declspec(dllexport) bool KHAOS_IsMenuOpen() { return KhaosMenuOpen(); }
 extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,int width,int height)
 {
+	InterlockedExchange(&g_lastHostRenderTick,(LONG)GetTickCount());
 	const bool isOpen=KhaosMenuOpen();
 	if(!g_callbackLogged) {
 		_MESSAGE("KHA-OS API: first RenderFrame callback (open=%d hosted=%d hwnd=%p device=%p size=%dx%d)",isOpen?1:0,InterlockedCompareExchange(&g_hosted,0,0),hwnd,device,width,height);
@@ -361,6 +375,13 @@ extern "C" __declspec(dllexport) void KHAOS_RenderFrame(void *hwnd,void *device,
 }
 extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *hwnd,unsigned int msg,uintptr_t wp,intptr_t lp)
 {
+	if(KhaosMenuOpen()) {
+		const LONG lastRender=InterlockedCompareExchange(&g_lastHostRenderTick,0,0);
+		if(!lastRender || (DWORD)(GetTickCount()-(DWORD)lastRender)>1500) {
+			InterlockedExchange(&g_open,0); g_mouseCapturedByUi=false; g_dragging=false; g_resizing=false; g_trimDragging=-1;
+			_MESSAGE("KHA-OS menu: released input after host render stopped");
+		}
+	}
 	if(!KhaosMenuOpen() && !g_mouseCapturedByUi) return false;
 	UiLock lock;
 	const bool menuOpen=KhaosMenuOpen();
@@ -389,10 +410,15 @@ extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *hwnd,unsigned i
 			return true;
 		}
 		if(wp==VK_RETURN || wp==VK_SPACE) { MislMotionSettings s; MislMotionGetSettings(&s); MislMotionClipRange r=s.clipRange[g_group][g_phase]; MislMotionSetClipRange(g_group,g_phase,!r.enabled,r.startPercent,r.endPercent); return true; }
-		// Keep gameplay keys, including WASD, from leaking through while this editor is open.
-		return true;
+		// Unmapped keys continue to the game instead of freezing unrelated controls.
+		return false;
 	}
-	if(menuOpen && (msg==WM_KEYUP || msg==WM_SYSKEYUP)) return true;
+	if(menuOpen && (msg==WM_KEYUP || msg==WM_SYSKEYUP)) {
+		if((wp>='1' && wp<='4') || wp=='E' || wp=='W' || wp=='A' || wp=='S' || wp=='D' ||
+			wp==VK_ESCAPE || wp==VK_F5 || wp==VK_TAB || wp==VK_PRIOR || wp==VK_NEXT ||
+			wp==VK_UP || wp==VK_DOWN || wp==VK_LEFT || wp==VK_RIGHT || wp==VK_RETURN || wp==VK_SPACE) return true;
+		return false;
+	}
 	if(msg==WM_LBUTTONUP) { const bool hadUiClick=g_mouseCapturedByUi, hadDrag=g_dragging||g_resizing||g_trimDragging>=0; g_mouseCapturedByUi=false; g_dragging=false; g_resizing=false; g_trimDragging=-1; g_savedFlash=false; return menuOpen||hadUiClick||hadDrag; }
 	if(msg<WM_MOUSEFIRST || msg>WM_MOUSELAST) return false;
 	if(msg!=WM_LBUTTONDOWN && msg!=WM_MOUSEMOVE) return menuOpen;
@@ -438,3 +464,5 @@ extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *hwnd,unsigned i
 	if(my>=y+488 && my<=y+512) { g_editFocus=3; MislMotionSettings s; MislMotionGetSettings(&s); MislMotionSetDirectionSmooth(s.directionSmooth+(mx<x+300?-0.025f:0.025f)); return true; }
 	return true;
 }
+
+

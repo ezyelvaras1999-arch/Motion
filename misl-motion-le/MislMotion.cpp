@@ -74,6 +74,9 @@ namespace
 	BSFixedString g_freeRunSlideVariable;
 	volatile LONG g_freeRunSlideVariableState = 0;
 	DWORD g_lastMotionDiagnostic = 0;
+	DWORD g_lastLoopClockStart = 0;
+	unsigned g_lastLoopClockIndex = 0xFFFFFFFFu;
+	std::string g_lastLoopClockClip;
 	const char * g_directionSource = "actor-flags";
 	bool g_wasFreeRunSliding = false;
 	bool g_wasInteropYielding = false;
@@ -538,7 +541,20 @@ namespace
 		if(span < 1.0f) return false;
 		float frame = first + (float)(GetTickCount() - start) * 0.001f * clip.sampleRate * speed;
 		bool finished = false;
-		if(clip.loop) frame = first + fmodf(frame - first, span);
+		if(clip.loop)
+		{
+			const DWORD elapsedMs = GetTickCount() - start;
+			const float cycleSeconds = span / (clip.sampleRate * speed);
+			const unsigned cycleIndex = cycleSeconds > 0.0f ? (unsigned)((elapsedMs * 0.001f) / cycleSeconds) : 0;
+			if(start != g_lastLoopClockStart || clip.id != g_lastLoopClockClip) { g_lastLoopClockStart = start; g_lastLoopClockClip = clip.id; g_lastLoopClockIndex = 0xFFFFFFFFu; }
+			if(cycleIndex != g_lastLoopClockIndex)
+			{
+				_MESSAGE("MISL loop clock: clip=%s cycle=%u elapsed=%.3fs expected=%.3fs rate=%.2fHz speed=%.2fx frames=%u",
+					clip.id.c_str(), cycleIndex, elapsedMs * 0.001f, cycleSeconds, clip.sampleRate, speed, clip.frameCount);
+				g_lastLoopClockIndex = cycleIndex;
+			}
+			frame = first + fmodf(frame - first, span);
+		}
 		else if(frame >= last) { frame = last; finished = true; }
 		const unsigned a = (unsigned)frame;
 		const unsigned b = (a + 1 < clip.frameCount) ? a + 1 : (clip.loop ? 0 : a);

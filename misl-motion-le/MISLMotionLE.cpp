@@ -70,7 +70,7 @@ extern "C"
 	{
 		if(!skse || !info) return false;
 		gLog.OpenRelative(CSIDL_MYDOCUMENTS, PLUGIN_LOG_FILE);
-		_MESSAGE("MISLMotionLE Phase 7 full skeleton and physics baseline (built " __DATE__ " " __TIME__ ")");
+		_MESSAGE("MISLMotionLE Phase 7.1 input release and loop clock (built " __DATE__ " " __TIME__ ")");
 		info->infoVersion = PluginInfo::kInfoVersion;
 		info->name = PLUGIN_NAME;
 		info->version = 2;
@@ -97,4 +97,5 @@ extern "C"
 		return true;
 	}
 }
+
 
