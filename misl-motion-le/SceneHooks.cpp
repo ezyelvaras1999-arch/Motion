@@ -270,38 +270,26 @@ namespace
 	//    e ai que o original poe a distancia a parede e a rotacao do corpo para a parede/corrida).
 	void ComposeBoneP(int bone, Tr * local, const float * out, float w)
 	{
-		// Ground locomotion must not replace Skyrim's NPC Root orientation with the
-		// source rig's root-frame quaternion. The game owns actor facing; MISL drives
-		// articulated bones below this frame. Keep the native root local transform.
+		// On the live LE skeleton NPC COM is the scene root. Preserve its native
+		// rotation so a directional MISL clip cannot turn the whole actor. Apply
+		// the authored COM translation while keeping articulated child poses.
 		if(bone == 0) return;
 		const float * p = out + bone * 10;
+		if(bone == 4)
+		{
+			for(int k = 0; k < 3; ++k)
+				local->t[k] += (p[k] - g_rest[4 * 10 + k]) * w;
+			const float * root = out;
+			for(int k = 0; k < 3; ++k) local->t[k] += root[k] * w;
+			return;
+		}
 		float qn[4];
 		ToQuat(local->r, qn);
 
 		float q[4];
 		QSlerp(qn, p + 3, w, q);
 
-		if(bone != 4)
-		{
-			FromQuat(q, local->r);
-			return;
-		}
-
-		float t[3];
-		for(int k = 0; k < 3; ++k) t[k] = local->t[k] + (p[k] - g_rest[4 * 10 + k]) * w;
-
-		const float * root = out;						// osso 0 = enquadramento do corpo
-		const float identity[4] = { 0, 0, 0, 1 };
-		float fq[4];
-		QSlerp(identity, root + 3, w, fq);
-
-		float rt[3], fx[3] = { t[0], t[1], t[2] };
-		QRotate(fq, fx, rt);
-		local->t[0] = rt[0] + root[0] * w; local->t[1] = rt[1] + root[1] * w; local->t[2] = rt[2] + root[2] * w;
-
-		float qq[4];
-		QMul(fq, q, qq);
-		FromQuat(qq, local->r);
+		FromQuat(q, local->r);
 	}
 
 	void ComposeBone(int bone, Tr * local) { ComposeBoneP(bone, local, g_out, g_frameWeight); }

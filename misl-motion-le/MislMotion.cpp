@@ -459,7 +459,7 @@ namespace
 			const bool haveRoot = SceneHooksRootForward(&fx, &fy);
 			const float rootYaw = haveRoot ? atan2f(fx, fy) * 57.2957795f : 0.0f;
 			const MotionClip & clip = g_clips[g_activeGait][g_activeKind][direction];
-			_MESSAGE("MISL orientation probe: gait=%d kind=%d dir=%d clip=%s COMyaw=%.2f->%.2f rootYaw=%s%.2f",
+			_MESSAGE("MISL orientation probe (diagnostic source pose): gait=%d kind=%d dir=%d clip=%s sourceCOMyaw=%.2f filteredPoseYaw=%.2f rootYaw=%s%.2f",
 				g_activeGait, g_activeKind, direction, clip.id.c_str(), rawYaw, ComYawDegrees(pose), haveRoot ? "" : "unavailable/", rootYaw);
 			lastGait = g_activeGait; lastKind = g_activeKind; lastDirection = direction;
 		}
