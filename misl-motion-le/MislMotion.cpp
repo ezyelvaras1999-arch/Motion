@@ -324,7 +324,7 @@ namespace
 		return 1;
 	}
 
-	bool DecodeClipSignals(HANDLE file, const Json & clip, const Section * sigSection, unsigned frameCount, MotionClip * out)
+	bool DecodeClipSignals(HANDLE file, const Json & clip, const Section * sigSection, unsigned sourceFrameOffset, unsigned frameCount, MotionClip * out)
 	{
 		if(!sigSection || !sigSection->length || !clip.contains("signal_range") || !clip["signal_range"].is_array() || clip["signal_range"].size() != 2) return true;
 		try
@@ -337,16 +337,21 @@ namespace
 			const Json signals = Json::parse(bytes.begin(), bytes.end());
 			if(signals.contains("draw_curves") && signals["draw_curves"].is_object() &&
 				signals["draw_curves"].contains("phase") && signals["draw_curves"]["phase"].is_array() &&
-				signals["draw_curves"]["phase"].size() == frameCount)
+				signals["draw_curves"]["phase"].size() >= (size_t)sourceFrameOffset + frameCount)
 			{
 				out->gaitPhase.reserve(frameCount);
-				for(const Json & value : signals["draw_curves"]["phase"]) out->gaitPhase.push_back(value.is_number() ? value.get<float>() : 0.0f);
+				for(unsigned i = 0; i < frameCount; ++i) {
+					const Json & value = signals["draw_curves"]["phase"][sourceFrameOffset + i];
+					out->gaitPhase.push_back(value.is_number() ? value.get<float>() : 0.0f);
+				}
 			}
-			if(signals.contains("contacts") && signals["contacts"].is_array() && signals["contacts"].size() == frameCount)
+			if(signals.contains("contacts") && signals["contacts"].is_array() &&
+				signals["contacts"].size() >= (size_t)sourceFrameOffset + frameCount)
 			{
 				out->contactLeft.reserve(frameCount); out->contactRight.reserve(frameCount);
-				for(const Json & pair : signals["contacts"])
+				for(unsigned i = 0; i < frameCount; ++i)
 				{
+					const Json & pair = signals["contacts"][sourceFrameOffset + i];
 					if(!pair.is_array() || pair.size() < 2) { out->contactLeft.clear(); out->contactRight.clear(); break; }
 					out->contactLeft.push_back(pair[0].is_number() ? pair[0].get<float>() : 0.0f);
 					out->contactRight.push_back(pair[1].is_number() ? pair[1].get<float>() : 0.0f);
@@ -473,17 +478,19 @@ namespace
 		const char * id, bool loop, MotionClip * out)
 	{
 		int start = 0, end = 0;
+		int clipStart = 0, clipEnd = 0;
+		if(!ReadJsonArray2(clip, "frame_range", &clipStart, &clipEnd)) return false;
 		if(loop)
 		{
-			// Match the editor's complete 1x clip preview. loop_range is a shorter
-			// motion-matching candidate window (76 of 140 frames for Neutral Run F).
-			if(!ReadJsonArray2(clip, "frame_range", &start, &end)) return false;
+			// loop_range is the authored seamless cycle. Its upper endpoint is inclusive;
+			// frame_range also contains non-looping lead-in/outro poses and must not be wrapped.
+			if(!ReadJsonArray2(clip, "loop_range", &start, &end)) return false;
+			++end;
 		}
 		else if(!ReadJsonArray2(clip, "play_range", &start, &end))
-			if(!ReadJsonArray2(clip, "frame_range", &start, &end)) return false;
+			{ start = clipStart; end = clipEnd; }
 
-		int clipStart = 0, clipEnd = 0;
-		if(!ReadJsonArray2(clip, "frame_range", &clipStart, &clipEnd) || start < clipStart || end > clipEnd || end - start < 2) return false;
+		if(start < clipStart || end > clipEnd || end - start < 2) return false;
 		const double duration = clip.value("playback_duration", 0.0);
 		if(!(duration > 0.0)) return false;
 		const float rate = (float)(clipEnd - clipStart - 1) / (float)duration;
@@ -526,7 +533,7 @@ namespace
 		}
 		}
 		out->id = id; out->poses.swap(poses); out->frameCount = (unsigned)frameCount; out->sampleRate = rate; out->loop = loop;
-		DecodeClipSignals(file, clip, sigSection, out->frameCount, out);
+		DecodeClipSignals(file, clip, sigSection, (unsigned)(start - clipStart), out->frameCount, out);
 		return true;
 	}
 

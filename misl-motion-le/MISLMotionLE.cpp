@@ -70,7 +70,8 @@ extern "C"
 	{
 		if(!skse || !info) return false;
 		gLog.OpenRelative(CSIDL_MYDOCUMENTS, PLUGIN_LOG_FILE);
-		_MESSAGE("MISLMotionLE Phase 8.1 strafe-root yaw probe (built " __DATE__ " " __TIME__ ")");
+		_MESSAGE("MISLMotionLE Phase 8.2 authored loop window and root facing (built " __DATE__ " " __TIME__ ")");
+		_MESSAGE("locomotion: playback uses MISL loop_range; source NPC Root local rotation is preserved");
 		_MESSAGE("orientation probe: logs MISL COM yaw before/after strafe correction and live skeleton-root yaw");
 		info->infoVersion = PluginInfo::kInfoVersion;
 		info->name = PLUGIN_NAME;

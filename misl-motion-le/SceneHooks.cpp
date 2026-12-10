@@ -270,6 +270,10 @@ namespace
 	//    e ai que o original poe a distancia a parede e a rotacao do corpo para a parede/corrida).
 	void ComposeBoneP(int bone, Tr * local, const float * out, float w)
 	{
+		// Ground locomotion must not replace Skyrim's NPC Root orientation with the
+		// source rig's root-frame quaternion. The game owns actor facing; MISL drives
+		// articulated bones below this frame. Keep the native root local transform.
+		if(bone == 0) return;
 		const float * p = out + bone * 10;
 		float qn[4];
 		ToQuat(local->r, qn);
