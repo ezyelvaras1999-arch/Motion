@@ -423,22 +423,41 @@ namespace
 		return bestFrame - toFirst;
 	}
 
+	float ComYawDegrees(const float * pose)
+	{
+		const float * q = pose + 4 * kFloatsPerBone + 3;
+		return atan2f(2.0f * (q[3] * q[2] + q[0] * q[1]), 1.0f - 2.0f * (q[1] * q[1] + q[2] * q[2])) * 57.2957795f;
+	}
+
 	void NeutralizeStrafeComYaw(float * pose, int direction)
 	{
 		if(direction == kForward || direction == kBack) return;
 		// Canonical bone 4 is NPC COM. Remove only its local vertical-axis twist;
 		// retain the clip's lean/roll and all child-bone poses.
 		float * q = pose + 4 * kFloatsPerBone + 3;
+		const float rawYaw = ComYawDegrees(pose);
 		const float n = sqrtf(q[2] * q[2] + q[3] * q[3]);
-		if(!(n > 0.0001f)) return;
-		const float tz = q[2] / n, tw = q[3] / n;
-		const float x = q[0] * tw - q[1] * tz;
-		const float y = q[0] * tz + q[1] * tw;
-		const float z = q[2] * tw - q[3] * tz;
-		const float w = q[3] * tw + q[2] * tz;
-		const float length = sqrtf(x*x + y*y + z*z + w*w);
-		if(!(length > 0.0001f)) return;
-		q[0] = x / length; q[1] = y / length; q[2] = z / length; q[3] = w / length;
+		if(n > 0.0001f)
+		{
+			const float tz = q[2] / n, tw = q[3] / n;
+			const float x = q[0] * tw - q[1] * tz;
+			const float y = q[0] * tz + q[1] * tw;
+			const float z = q[2] * tw - q[3] * tz;
+			const float w = q[3] * tw + q[2] * tz;
+			const float length = sqrtf(x*x + y*y + z*z + w*w);
+			if(length > 0.0001f) { q[0] = x / length; q[1] = y / length; q[2] = z / length; q[3] = w / length; }
+		}
+		static int lastGait = -1, lastKind = -1, lastDirection = -1;
+		if(g_activeGait != lastGait || g_activeKind != lastKind || direction != lastDirection)
+		{
+			float fx = 0.0f, fy = 0.0f;
+			const bool haveRoot = SceneHooksRootForward(&fx, &fy);
+			const float rootYaw = haveRoot ? atan2f(fx, fy) * 57.2957795f : 0.0f;
+			const MotionClip & clip = g_clips[g_activeGait][g_activeKind][direction];
+			_MESSAGE("MISL orientation probe: gait=%d kind=%d dir=%d clip=%s COMyaw=%.2f->%.2f rootYaw=%s%.2f",
+				g_activeGait, g_activeKind, direction, clip.id.c_str(), rawYaw, ComYawDegrees(pose), haveRoot ? "" : "unavailable/", rootYaw);
+			lastGait = g_activeGait; lastKind = g_activeKind; lastDirection = direction;
+		}
 	}
 
 	const char * DirToken(int dir)
