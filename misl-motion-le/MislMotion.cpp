@@ -37,11 +37,21 @@ namespace
 		std::vector<float> gaitPhase;
 		std::vector<float> contactLeft;
 		std::vector<float> contactRight;
+		// Opaque per-sample MISL controls/features. They are used only to rank
+		// equivalent transition frames; they never write actor root motion.
+		std::vector<unsigned char> flags;
+		std::vector<float> yawSignal;
+		std::vector<float> features;
 		unsigned frameCount;
 		float sampleRate;
 		bool loop;
 		MotionClip() : frameCount(0), sampleRate(0.0f), loop(false) {}
 	};
+
+	Section g_flagSection = {}, g_yawSection = {}, g_featSection = {};
+	bool g_physicsSectionsReady = false;
+	float g_yawStdDev = 1.0f;
+	float g_featStdDev[27] = {};
 
 	MotionClip g_clips[kGaits][kKinds][kDirs];
 	MotionClip g_transitions[kTransitionCount];
@@ -264,8 +274,8 @@ namespace
 		uint64_t flagCounts[256] = {};
 		uint64_t flagBits[8] = {};
 		uint64_t yawFinite = 0, yawInvalid = 0;
-		double yawMin = 1.0e300, yawMax = -1.0e300, yawSum = 0.0;
-		double featMin[27], featMax[27], featSum[27] = {};
+		double yawMin = 1.0e300, yawMax = -1.0e300, yawSum = 0.0, yawSumSq = 0.0;
+		double featMin[27], featMax[27], featSum[27] = {}, featSumSq[27] = {};
 		uint64_t featFinite[27] = {};
 		for(int i = 0; i < 27; ++i) { featMin[i] = 1.0e300; featMax[i] = -1.0e300; }
 		const uint64_t chunkSamples = 2048;
@@ -283,11 +293,11 @@ namespace
 				const unsigned char bits = flagBuf[s]; ++flagCounts[bits];
 				for(int bit = 0; bit < 8; ++bit) if(bits & (1u << bit)) ++flagBits[bit];
 				float y = 0.0f; memcpy(&y, yawBuf.data() + (size_t)s * 4, 4);
-				if(y == y && fabsf(y) < 1.0e20f) { if(y < yawMin) yawMin = y; if(y > yawMax) yawMax = y; yawSum += y; ++yawFinite; } else ++yawInvalid;
+				if(y == y && fabsf(y) < 1.0e20f) { if(y < yawMin) yawMin = y; if(y > yawMax) yawMax = y; yawSum += y; yawSumSq += (double)y * y; ++yawFinite; } else ++yawInvalid;
 				for(int column = 0; column < 27; ++column)
 				{
 					float v = 0.0f; memcpy(&v, featBuf.data() + ((size_t)s * 27 + column) * 4, 4);
-					if(v == v && fabsf(v) < 1.0e20f) { if(v < featMin[column]) featMin[column] = v; if(v > featMax[column]) featMax[column] = v; featSum[column] += v; ++featFinite[column]; }
+					if(v == v && fabsf(v) < 1.0e20f) { if(v < featMin[column]) featMin[column] = v; if(v > featMax[column]) featMax[column] = v; featSum[column] += v; featSumSq[column] += (double)v * v; ++featFinite[column]; }
 				}
 			}
 		}
@@ -296,10 +306,20 @@ namespace
 		_MESSAGE("MISL physics baseline: FLAG has %u distinct byte values across %llu samples", uniqueFlags, (unsigned long long)samples);
 		for(int value = 0; value < 256; ++value) if(flagCounts[value]) _MESSAGE("MISL FLAG value 0x%02X: %llu samples", value, (unsigned long long)flagCounts[value]);
 		for(int bit = 0; bit < 8; ++bit) _MESSAGE("MISL FLAG bit %d: set in %llu samples", bit, (unsigned long long)flagBits[bit]);
-		if(yawFinite) _MESSAGE("MISL YAWR raw float profile: finite=%llu invalid=%llu min=%.6f max=%.6f mean=%.6f (units not assumed)", (unsigned long long)yawFinite, (unsigned long long)yawInvalid, yawMin, yawMax, yawSum / (double)yawFinite);
+		if(yawFinite) {
+			const double mean = yawSum / (double)yawFinite;
+			const double variance = yawSumSq / (double)yawFinite - mean * mean;
+			g_yawStdDev = (float)sqrt(variance > 1.0e-8 ? variance : 1.0e-8);
+			_MESSAGE("MISL YAWR raw float profile: finite=%llu invalid=%llu min=%.6f max=%.6f mean=%.6f sd=%.6f (units not assumed)", (unsigned long long)yawFinite, (unsigned long long)yawInvalid, yawMin, yawMax, mean, g_yawStdDev);
+		}
 		else _MESSAGE("MISL YAWR raw float profile: no finite values (%llu invalid)", (unsigned long long)yawInvalid);
 		for(int column = 0; column < 27; ++column)
-			if(featFinite[column]) _MESSAGE("MISL FEAT[%02d] raw float profile: finite=%llu min=%.6f max=%.6f mean=%.6f", column, (unsigned long long)featFinite[column], featMin[column], featMax[column], featSum[column] / (double)featFinite[column]);
+			if(featFinite[column]) {
+				const double mean = featSum[column] / (double)featFinite[column];
+				const double variance = featSumSq[column] / (double)featFinite[column] - mean * mean;
+				g_featStdDev[column] = (float)sqrt(variance > 1.0e-8 ? variance : 1.0e-8);
+				_MESSAGE("MISL FEAT[%02d] raw float profile: finite=%llu min=%.6f max=%.6f mean=%.6f sd=%.6f", column, (unsigned long long)featFinite[column], featMin[column], featMax[column], mean, g_featStdDev[column]);
+			}
 			else _MESSAGE("MISL FEAT[%02d] raw float profile: no finite values", column);
 		return true;
 	}
@@ -372,6 +392,34 @@ namespace
 		return values[a] + (values[a + 1] - values[a]) * t;
 	}
 
+	bool DecodePhysicsSamples(HANDLE file, uint64_t firstFrame, unsigned frameCount, MotionClip * out)
+	{
+		if(!g_physicsSectionsReady || !frameCount || !out) return false;
+		if(firstFrame > g_flagSection.length || frameCount > g_flagSection.length - firstFrame ||
+			firstFrame > g_yawSection.length / 4 || frameCount > g_yawSection.length / 4 - firstFrame ||
+			firstFrame > g_featSection.length / 108 || frameCount > g_featSection.length / 108 - firstFrame) return false;
+		try {
+			out->flags.resize(frameCount); out->yawSignal.resize(frameCount); out->features.resize((size_t)frameCount * 27);
+		} catch(...) { out->flags.clear(); out->yawSignal.clear(); out->features.clear(); return false; }
+		std::vector<unsigned char> yawBytes, featBytes;
+		try { yawBytes.resize((size_t)frameCount * 4); featBytes.resize((size_t)frameCount * 108); }
+		catch(...) { out->flags.clear(); out->yawSignal.clear(); out->features.clear(); return false; }
+		if(!ReadAt(file, g_flagSection.offset + firstFrame, out->flags.data(), frameCount) ||
+			!ReadAt(file, g_yawSection.offset + firstFrame * 4, yawBytes.data(), (DWORD)yawBytes.size()) ||
+			!ReadAt(file, g_featSection.offset + firstFrame * 108, featBytes.data(), (DWORD)featBytes.size())) {
+			out->flags.clear(); out->yawSignal.clear(); out->features.clear(); return false;
+		}
+		for(unsigned i = 0; i < frameCount; ++i) {
+			float y = 0.0f; memcpy(&y, yawBytes.data() + (size_t)i * 4, 4);
+			out->yawSignal[i] = (y == y && fabsf(y) < 1.0e20f) ? y : 0.0f;
+			for(int c = 0; c < 27; ++c) {
+				float v = 0.0f; memcpy(&v, featBytes.data() + ((size_t)i * 27 + c) * 4, 4);
+				out->features[(size_t)i * 27 + c] = (v == v && fabsf(v) < 1.0e20f) ? v : 0.0f;
+			}
+		}
+		return true;
+	}
+
 	float LoopFrameAt(const MotionClip & clip, DWORD start, float speed, const MislMotionClipRange & trim, float offset)
 	{
 		const float maxFrame = (float)(clip.frameCount - 1);
@@ -411,6 +459,10 @@ namespace
 		const bool hasSignals = from.gaitPhase.size() == from.frameCount && to.gaitPhase.size() == to.frameCount;
 		const bool hasContacts = from.contactLeft.size() == from.frameCount && from.contactRight.size() == from.frameCount &&
 			to.contactLeft.size() == to.frameCount && to.contactRight.size() == to.frameCount;
+		const bool hasFlags = from.flags.size() == from.frameCount && to.flags.size() == to.frameCount;
+		const bool hasYaw = from.yawSignal.size() == from.frameCount && to.yawSignal.size() == to.frameCount;
+		const bool hasFeatures = from.features.size() == (size_t)from.frameCount * 27 && to.features.size() == (size_t)to.frameCount * 27;
+		const unsigned oldNearest = (unsigned)(oldFrame + 0.5f) < from.frameCount ? (unsigned)(oldFrame + 0.5f) : from.frameCount - 1;
 		const float temporalFraction = (oldFrame - fromFirst) / fromSpan;
 		float bestFrame = toFirst + temporalFraction * toSpan;
 		if(hasSignals)
@@ -420,6 +472,20 @@ namespace
 			{
 				float score = PhaseDistance(oldPhase, to.gaitPhase[i]);
 				if(hasContacts) score += (fabsf(oldLeft - to.contactLeft[i]) + fabsf(oldRight - to.contactRight[i])) * 1.5f;
+				// Conservative first use of opaque MISL data: preserve categorical/event
+				// continuity and rank frames by standardized YAWR/FEAT similarity.
+				// These signals never rotate or translate the live actor.
+				if(hasFlags && from.flags[oldNearest] != to.flags[i]) score += 0.10f;
+				if(hasYaw) score += 0.04f * fminf(3.0f, fabsf(from.yawSignal[oldNearest] - to.yawSignal[i]) / fmaxf(g_yawStdDev, 0.001f));
+				if(hasFeatures) {
+					float featureDistance = 0.0f;
+					for(int c = 0; c < 27; ++c) {
+						const float a = from.features[(size_t)oldNearest * 27 + c];
+						const float b = to.features[(size_t)i * 27 + c];
+						featureDistance += fminf(3.0f, fabsf(a - b) / fmaxf(g_featStdDev[c], 0.001f));
+					}
+					score += 0.04f * featureDistance / 27.0f;
+				}
 				// Prefer the nearest matching moment when the source phase is repeated.
 				score += fabsf((float)i - (toFirst + temporalFraction * toSpan)) / toMax * 0.05f;
 				if(score < bestScore) { bestScore = score; bestFrame = (float)i; }
@@ -434,24 +500,9 @@ namespace
 		return atan2f(2.0f * (q[3] * q[2] + q[0] * q[1]), 1.0f - 2.0f * (q[1] * q[1] + q[2] * q[2])) * 57.2957795f;
 	}
 
-	void NeutralizeStrafeComYaw(float * pose, int direction)
+	void LogSourceComYaw(int direction)
 	{
-		if(direction == kForward || direction == kBack) return;
-		// Canonical bone 4 is NPC COM. Remove only its local vertical-axis twist;
-		// retain the clip's lean/roll and all child-bone poses.
-		float * q = pose + 4 * kFloatsPerBone + 3;
-		const float rawYaw = ComYawDegrees(pose);
-		const float n = sqrtf(q[2] * q[2] + q[3] * q[3]);
-		if(n > 0.0001f)
-		{
-			const float tz = q[2] / n, tw = q[3] / n;
-			const float x = q[0] * tw - q[1] * tz;
-			const float y = q[0] * tz + q[1] * tw;
-			const float z = q[2] * tw - q[3] * tz;
-			const float w = q[3] * tw + q[2] * tz;
-			const float length = sqrtf(x*x + y*y + z*z + w*w);
-			if(length > 0.0001f) { q[0] = x / length; q[1] = y / length; q[2] = z / length; q[3] = w / length; }
-		}
+		if(direction < 0 || direction >= kDirs) return;
 		static int lastGait = -1, lastKind = -1, lastDirection = -1;
 		if(g_activeGait != lastGait || g_activeKind != lastKind || direction != lastDirection)
 		{
@@ -459,8 +510,8 @@ namespace
 			const bool haveRoot = SceneHooksRootForward(&fx, &fy);
 			const float rootYaw = haveRoot ? atan2f(fx, fy) * 57.2957795f : 0.0f;
 			const MotionClip & clip = g_clips[g_activeGait][g_activeKind][direction];
-			_MESSAGE("MISL orientation probe (diagnostic source pose): gait=%d kind=%d dir=%d clip=%s sourceCOMyaw=%.2f filteredPoseYaw=%.2f rootYaw=%s%.2f",
-				g_activeGait, g_activeKind, direction, clip.id.c_str(), rawYaw, ComYawDegrees(pose), haveRoot ? "" : "unavailable/", rootYaw);
+			_MESSAGE("MISL orientation probe (source only; root transform untouched): gait=%d kind=%d dir=%d clip=%s sourceCOMyaw=%.2f liveRootYaw=%s%.2f",
+				g_activeGait, g_activeKind, direction, clip.id.c_str(), ComYawDegrees(g_pose), haveRoot ? "" : "unavailable/", rootYaw);
 			lastGait = g_activeGait; lastKind = g_activeKind; lastDirection = direction;
 		}
 	}
@@ -480,15 +531,9 @@ namespace
 		int start = 0, end = 0;
 		int clipStart = 0, clipEnd = 0;
 		if(!ReadJsonArray2(clip, "frame_range", &clipStart, &clipEnd)) return false;
-		if(loop)
-		{
-			// loop_range is the authored seamless cycle. Its upper endpoint is inclusive;
-			// frame_range also contains non-looping lead-in/outro poses and must not be wrapped.
-			if(!ReadJsonArray2(clip, "loop_range", &start, &end)) return false;
-			++end;
-		}
-		else if(!ReadJsonArray2(clip, "play_range", &start, &end))
-			{ start = clipStart; end = clipEnd; }
+		// The Editor preview and playback_duration cover frame_range. loop_range is
+		// only a subrange marker; using it here shortened several authored cycles.
+		start = clipStart; end = clipEnd;
 
 		if(start < clipStart || end > clipEnd || end - start < 2) return false;
 		const double duration = clip.value("playback_duration", 0.0);
@@ -534,6 +579,8 @@ namespace
 		}
 		out->id = id; out->poses.swap(poses); out->frameCount = (unsigned)frameCount; out->sampleRate = rate; out->loop = loop;
 		DecodeClipSignals(file, clip, sigSection, (unsigned)(start - clipStart), out->frameCount, out);
+		if(!DecodePhysicsSamples(file, (uint64_t)start, out->frameCount, out))
+			_MESSAGE("MISL features: opaque FLAG/YAWR/FEAT unavailable for clip=%s; phase/contact matching remains active", id);
 		return true;
 	}
 
@@ -839,8 +886,9 @@ bool MislMotionLoadGround(const char * path, char * error, size_t errorCapacity)
 	catch(...) { CloseHandle(file); ErrorText(error, errorCapacity, "not enough memory for MISL catalog"); return false; }
 	if(!ReadAt(file, metaSection->offset, jsonBytes.data(), (DWORD)metaSection->length))
 		{ CloseHandle(file); ErrorText(error, errorCapacity, "could not read MISL catalog"); return false; }
-	if(!ProfilePhysicsSections(file, *flag, *yaw, *feat, report.sampleCount))
-		_MESSAGE("MISL physics baseline: could not profile FLAG/YAWR/FEAT; pose loading will continue");
+	g_physicsSectionsReady = ProfilePhysicsSections(file, *flag, *yaw, *feat, report.sampleCount);
+	if(g_physicsSectionsReady) { g_flagSection = *flag; g_yawSection = *yaw; g_featSection = *feat; }
+	else _MESSAGE("MISL physics baseline: could not profile FLAG/YAWR/FEAT; pose loading will continue without feature ranking");
 
 	unsigned loaded = 0, loadedLoops = 0, loadedSprintLoops = 0, loadedTransitions = 0;
 	try
@@ -1085,7 +1133,7 @@ void MislMotionTick()
 	{
 		MotionClip & start = g_clips[g_activeGait][kStart][g_activeDir];
 		const bool startPlaying = Sample(start, g_phaseStart, g_pose, settings.speed[group][kMislStart], settings.clipRange[group][kMislStart]);
-		NeutralizeStrafeComYaw(g_pose, g_activeDir);
+		LogSourceComYaw(g_activeDir);
 		if(startPlaying) { SceneHooksSetPose(true, g_pose, g_poseKey, 0.12f); LogMotionDiagnostic(flags, true, slideVariableFound, false); return; }
 		// Preserve the final authored start pose for one update before the loop.
 		SceneHooksSetPose(true,g_pose,g_poseKey,0.12f);
@@ -1095,7 +1143,7 @@ void MislMotionTick()
 	}
 	MotionClip & loop = g_clips[g_activeGait][kLoop][g_activeDir];
 	if(Sample(loop, g_phaseStart, g_pose, settings.speed[group][kMislLoop], settings.clipRange[group][kMislLoop])) {
-		NeutralizeStrafeComYaw(g_pose, g_activeDir);
+		LogSourceComYaw(g_activeDir);
 		SceneHooksSetPose(true, g_pose, g_poseKey, g_phaseBlend);
 	}
 	else SceneHooksSetPose(false, NULL, 0, 0.12f);

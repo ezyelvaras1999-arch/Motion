@@ -70,9 +70,9 @@ extern "C"
 	{
 		if(!skse || !info) return false;
 		gLog.OpenRelative(CSIDL_MYDOCUMENTS, PLUGIN_LOG_FILE);
-		_MESSAGE("MISLMotionLE Phase 8.3 preserve live NPC COM facing (built " __DATE__ " " __TIME__ ")");
-		_MESSAGE("locomotion: playback uses MISL loop_range; live NPC COM rotation is preserved");
-		_MESSAGE("orientation probe: source COM yaw is diagnostic; SceneHooks keeps native live COM rotation");
+		_MESSAGE("MISLMotionLE Phase 8.5 full frame range + physics feature continuity; native root (built " __DATE__ " " __TIME__ ")");
+		_MESSAGE("locomotion: playback uses complete MISL frame_range; NPC Root and live NPC COM transforms stay native");
+		_MESSAGE("orientation probe: logs source COM yaw only; DLL does not rotate or translate the live root");
 		info->infoVersion = PluginInfo::kInfoVersion;
 		info->name = PLUGIN_NAME;
 		info->version = 2;

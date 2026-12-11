@@ -1,0 +1,18 @@
+MISLMotionLE Phase 8.5 — installation and test notes
+
+Install the generated MISLMotionLE-Phase8.5-LE.zip in MO2 in a separate Skyrim LE test profile. Keep the MISL resource enabled at Data\SKSE\Plugins\MISMotionMatching.misl. The ZIP includes the DLL and default INI; it does not include the MISL resource.
+
+Main changes
+- Skyrim vanilla keeps control of actor root translation and yaw. The plugin only applies the decoded pose to child bones.
+- Every clip plays its full frame_range at the rate derived from playback_duration. The Editor's M_Neutral_Run_Loop_F is 2.500 seconds / 140 frames; the old loop_range selection was only 76 frames.
+- FLAG, YAWR and FEAT are decoded and used as low-weight frame-continuity signals. Editor phase and foot-contact curves have higher priority. No unknown fields are used to rotate/move the actor or claim foot IK.
+
+Check in a normal third-person save:
+1. Walk/run forward and observe a full loop cycle; the monitor/log should report a 2.500-second authored duration for the Run F clip at 1.00x.
+2. Move between forward and diagonal directions. Root-facing should remain under vanilla control; transition frame selection now includes phase, contacts, FLAG, YAWR and FEAT.
+3. Stop movement and verify the vanilla graph regains control as before.
+
+Expected limits
+- This does not add root motion, foot locking, terrain IK, or grounded foot physics. It tests timing and conservative feature-guided frame selection only.
+- If the full loop still looks faster than the Editor, capture MISLMotionLE.log and note the active clip and monitor elapsed time. Do not change the loop multiplier to compensate before comparing those values.
+- The MISL source schema does not identify the physical meaning of FLAG bits or FEAT channels. This build treats them as opaque similarity data.

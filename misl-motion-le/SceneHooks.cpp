@@ -270,19 +270,11 @@ namespace
 	//    e ai que o original poe a distancia a parede e a rotacao do corpo para a parede/corrida).
 	void ComposeBoneP(int bone, Tr * local, const float * out, float w)
 	{
-		// On the live LE skeleton NPC COM is the scene root. Preserve its native
-		// rotation so a directional MISL clip cannot turn the whole actor. Apply
-		// the authored COM translation while keeping articulated child poses.
-		if(bone == 0) return;
+		// Ground locomotion uses Skyrim's own actor facing and root movement.
+		// NPC Root and the live root node (NPC COM in LE) stay entirely native;
+		// only articulated child bones receive the MISL pose.
+		if(bone == 0 || bone == 4) return;
 		const float * p = out + bone * 10;
-		if(bone == 4)
-		{
-			for(int k = 0; k < 3; ++k)
-				local->t[k] += (p[k] - g_rest[4 * 10 + k]) * w;
-			const float * root = out;
-			for(int k = 0; k < 3; ++k) local->t[k] += root[k] * w;
-			return;
-		}
 		float qn[4];
 		ToQuat(local->r, qn);
 

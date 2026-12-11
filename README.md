@@ -2,7 +2,9 @@
 
 New, standalone SKSE plugin for Skyrim Legendary Edition (1.9.32.0 / SKSE 1.7.3). The plugin reads `MISMotionMatching.misl` directly. It does not load or call the MISLocomotion SE DLL. FreeClimb LE supplied the separately licensed skeleton-pose hook code and LE layout reference; the plugin has no required FreeClimb runtime dependency.
 
-## Current phase: 126-bone mapping, physics baseline and safe KHA-OS input
+## Current phase: 8.5 — full frame playback, native root and feature-guided continuity
+
+Phase 8.5 uses every sample in each clip's `frame_range` and derives sample rate from the complete frame range plus `playback_duration`. The Editor's Run F is 2.500 s across 140 frames; the old 76-frame `loop_range` shortened it to about 1.35 s. `loop_range` no longer limits playback. Root and COM stay under Skyrim's vanilla movement control. FLAG, YAWR and the 27 FEAT values are decoded per sample and used only as low-weight continuity evidence when selecting a matching transition frame; Editor phase and foot-contact signals remain primary. No bit or feature column is assigned assumed contact, rotation, velocity or IK semantics. This first attempt does not add foot locking or terrain IK.
 
 When SKSE sends `DataLoaded`, the plugin starts a background read-only inspection of:
 
@@ -34,8 +36,8 @@ The LE log can show `walkBit=1` during ordinary WASD movement; this is why gait 
 
 1. Keep this repository private for the experimental backport. The author replied “Of course” to the request to try; confirm release/redistribution separately before publishing animation-derived files.
 2. Upload these source files to a new repository.
-3. Open **Actions** → **Build MISLMotion LE Phase 7.2 (Skyrim LE Win32)** → **Run workflow**.
-4. Download the `MISLMotionLE-Phase7.2-LE` artifact. It contains `MISLMotionLE-Phase7.2-LE.zip` for MO2 plus `build.log` and `info.txt`.
+3. Open **Actions** → **Build MISLMotion LE Phase 8.5 (Skyrim LE Win32)** → **Run workflow**.
+4. Download the `MISLMotionLE-Phase8.5-LE` artifact. It contains `MISLMotionLE-Phase8.5-LE.zip` for MO2 plus `build.log` and `info.txt`.
 5. In a separate Skyrim LE test profile, install the ZIP through MO2 and enable the separate MISL resource at the path above.
 
 The workflow fetches the SKSE 1.7.3 source and builds the DLL as Win32. The animation database stays outside GitHub.
@@ -43,7 +45,7 @@ The workflow fetches the SKSE 1.7.3 source and builds the DLL as Win32. The anim
 ## Current limits and next stages
 
 1. The Phase 7.2 adapter now reads all 126 catalog entries and maps them by name. Validate the additional nodes on vanilla LE and XP32/XPMSE. A node absent from the active rig is skipped; adding a catalog transform does not create a NiNode.
-2. Use the Phase 7.2 FLAG/YAWR/FEAT profiles to correlate each field with clip ranges and in-game movement, then decode only the verified semantics for foot contacts, heading and motion-matching physics. The reader profiles all 154k samples on load: FLAG byte values and bit counts, YAWR raw float range, and min/max/mean for each of the 27 FEAT columns. This diagnostic build does not assign meanings to feature columns or feed them into pose/physics until their semantics are established from data.
+2. The Phase 8.5 first attempt uses FLAG/YAWR/FEAT as low-weight continuity evidence when selecting a matching frame; Editor phase/contact signals remain primary. The data fields are profiled on load, but their physical semantics remain unknown. They do not write actor root transforms, foot contacts or IK.
 3. Load catalog entries on demand and follow authored `usages`, entry ranges, chooser data and successors. The current player loads only a small set of neutral ground clips; the MISL resource catalog and its full transition/motion-matching graph are not reproduced yet.
 4. Add idle/turn clips and velocity-aware stops/transitions; expand sprint coverage where matching clips exist. Validate the ground phase before considering jump/fall/landing, then profile environment reads for hurdle/vault separately.
 
