@@ -106,16 +106,30 @@ namespace
 		return false;
 	}
 
+	bool EndsWithCI(const std::string & s, const char * suffix)
+	{
+		const size_t sl = s.size();
+		const size_t nl = strlen(suffix);
+		return sl >= nl && _stricmp(s.c_str() + sl - nl, suffix) == 0;
+	}
+
 	int ParseDir8(const std::string & id)
 	{
-		if(ContainsCI(id, "_fl_") || ContainsCI(id, "_fl")) return kDirFL;
-		if(ContainsCI(id, "_fr_") || ContainsCI(id, "_fr")) return kDirFR;
-		if(ContainsCI(id, "_bl_") || ContainsCI(id, "_bl")) return kDirBL;
-		if(ContainsCI(id, "_br_") || ContainsCI(id, "_br")) return kDirBR;
-		if(ContainsCI(id, "_ll_") || ContainsCI(id, "_lr_") || ContainsCI(id, "_ll") || ContainsCI(id, "_l_")) return kDirL;
-		if(ContainsCI(id, "_rr_") || ContainsCI(id, "_rl_") || ContainsCI(id, "_rr") || ContainsCI(id, "_r_")) return kDirR;
-		if(ContainsCI(id, "_b_") || ContainsCI(id, "_b")) return kDirB;
-		if(ContainsCI(id, "_f_") || ContainsCI(id, "_f")) return kDirF;
+		// Forward-curve clips like *_f_l_20 or *_f_r_20 are forward-leaning turns, NOT pure L/R strafes
+		if(ContainsCI(id, "_f_l_") || ContainsCI(id, "_f_r_")) return kDirF;
+
+		if(ContainsCI(id, "_fl_") || EndsWithCI(id, "_fl")) return kDirFL;
+		if(ContainsCI(id, "_fr_") || EndsWithCI(id, "_fr")) return kDirFR;
+		if(ContainsCI(id, "_bl_") || EndsWithCI(id, "_bl")) return kDirBL;
+		if(ContainsCI(id, "_br_") || EndsWithCI(id, "_br")) return kDirBR;
+
+		if(EndsWithCI(id, "_l") || EndsWithCI(id, "_ll") || ContainsCI(id, "_loop_l") || ContainsCI(id, "_ll_") || ContainsCI(id, "_lr_"))
+			return kDirL;
+		if(EndsWithCI(id, "_r") || EndsWithCI(id, "_rr") || ContainsCI(id, "_loop_r") || ContainsCI(id, "_rr_") || ContainsCI(id, "_rl_"))
+			return kDirR;
+
+		if(EndsWithCI(id, "_b") || ContainsCI(id, "_b_")) return kDirB;
+		if(EndsWithCI(id, "_f") || ContainsCI(id, "_f_")) return kDirF;
 		return -1;
 	}
 
@@ -683,6 +697,10 @@ int MislDatabase::FindFallbackClip(MislGait gait, MislClipKind kind, int dir8) c
 		if(ContainsCI(c.id, "neutral")) sc += 50;
 		if(ContainsCI(c.id, "relaxed")) sc -= 20;
 		if(ContainsCI(c.id, "slope")) sc -= 50;
+		if(ContainsCI(c.id, "_20") || ContainsCI(c.id, "_45") || ContainsCI(c.id, "_90")) sc -= 150;
+		if(EndsWithCI(c.id, "_f") || EndsWithCI(c.id, "_fl") || EndsWithCI(c.id, "_fr") ||
+		   EndsWithCI(c.id, "_l") || EndsWithCI(c.id, "_r") || EndsWithCI(c.id, "_b") ||
+		   EndsWithCI(c.id, "_bl") || EndsWithCI(c.id, "_br")) sc += 250;
 		if(c.loop) sc += 30;
 		if(sc > bestScore) { bestScore = sc; bestIdx = (int)i; }
 	}
