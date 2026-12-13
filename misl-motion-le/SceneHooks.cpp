@@ -86,10 +86,17 @@ namespace
 	float				g_reqPose[kSceneMaxBones * 10];
 	int					g_reqKey = 0;
 	float				g_reqBlend = 0.15f;
+	bool				g_reqDiscontinuity = false;
+	float				g_inertialHalfLife = 0.12f;
+	float				g_leanPitch = 0.0f, g_leanRoll = 0.0f, g_bodyYawOffset = 0.0f;
 	int					g_curKey = -1;
 	bool				g_haveOut = false;
-	float				g_out[kSceneMaxBones * 10], g_xfFrom[kSceneMaxBones * 10];
-	float				g_xfT = 1.0f, g_xfDur = 0.15f, g_weightRaw = 0.0f;
+	float				g_out[kSceneMaxBones * 10];
+	float				g_inRotOff[kSceneMaxBones][3];
+	float				g_inRotVel[kSceneMaxBones][3];
+	float				g_inComPosOff[3];
+	float				g_inComPosVel[3];
+	float				g_weightRaw = 0.0f;
 	volatile LONG		g_frameActive = 0;
 	float				g_frameWeight = 0.0f;
 	float			g_folOut[kSceneMaxBones * 10];
@@ -251,29 +258,64 @@ namespace
 			InterlockedCompareExchange(&g_fault, 0, 0), entries, count);
 	}
 
-	// Mistura duas poses de 99 ossos (rotacao: slerp; translacao e escala: linear).
-	void BlendPoses(const float * a, const float * b, float t, float * out)
+	void QuatToAxisAngle(const float * qIn, float * outAxisAngle)
 	{
-		for(int i = 0; i < g_boneCount; ++i)
+		float q[4] = { qIn[0], qIn[1], qIn[2], qIn[3] };
+		if(q[3] < 0.0f) { q[0] = -q[0]; q[1] = -q[1]; q[2] = -q[2]; q[3] = -q[3]; }
+		const float sinHalf = sqrtf(q[0]*q[0] + q[1]*q[1] + q[2]*q[2]);
+		if(sinHalf < 1e-5f) { outAxisAngle[0] = outAxisAngle[1] = outAxisAngle[2] = 0.0f; return; }
+		const float angle = 2.0f * atan2f(sinHalf, q[3] > 1.0f ? 1.0f : q[3]);
+		const float s = angle / sinHalf;
+		outAxisAngle[0] = q[0] * s;
+		outAxisAngle[1] = q[1] * s;
+		outAxisAngle[2] = q[2] * s;
+	}
+
+	void AxisAngleToQuat(const float * aa, float * q)
+	{
+		const float angle = sqrtf(aa[0]*aa[0] + aa[1]*aa[1] + aa[2]*aa[2]);
+		if(angle < 1e-5f) { q[0] = q[1] = q[2] = 0.0f; q[3] = 1.0f; return; }
+		const float half = 0.5f * angle;
+		const float s = sinf(half) / angle;
+		q[0] = aa[0] * s;
+		q[1] = aa[1] * s;
+		q[2] = aa[2] * s;
+		q[3] = cosf(half);
+	}
+
+	void EulerYXZToQuat(float pitchX, float rollY, float yawZ, float * qOut)
+	{
+		const float hx = 0.5f * pitchX, hy = 0.5f * rollY, hz = 0.5f * yawZ;
+		const float sx = sinf(hx), cx = cosf(hx);
+		const float sy = sinf(hy), cy = cosf(hy);
+		const float sz = sinf(hz), cz = cosf(hz);
+		const float qx[4] = { sx, 0, 0, cx };
+		const float qy[4] = { 0, sy, 0, cy };
+		const float qz[4] = { 0, 0, sz, cz };
+		float qxy[4];
+		QMul(qy, qx, qxy);
+		QMul(qz, qxy, qOut);
+	}
+
+	void SpringDecay3(float * x, float * v, float halfLife, float dt)
+	{
+		if(halfLife < 0.005f || dt <= 0.0f) { x[0]=x[1]=x[2]=0.0f; v[0]=v[1]=v[2]=0.0f; return; }
+		const float y = (4.0f * 0.69314718f) / halfLife * 0.5f;
+		const float e = expf(-y * dt);
+		for(int i = 0; i < 3; ++i)
 		{
-			const float * pa = a + i * 10, * pb = b + i * 10;
-			float * po = out + i * 10;
-			for(int k = 0; k < 3; ++k) po[k] = pa[k] + (pb[k] - pa[k]) * t;
-			QSlerp(pa + 3, pb + 3, t, po + 3);
-			for(int k = 7; k < 10; ++k) po[k] = pa[k] + (pb[k] - pa[k]) * t;
+			const float j0 = x[i];
+			const float j1 = v[i] + j0 * y;
+			x[i] = e * (j0 + j1 * dt);
+			v[i] = e * (v[i] - j1 * y * dt);
 		}
 	}
 
-	// Um osso: o 'local' entra com o que o motor tem (nativo) e sai com o que queremos escrever.
-	//  - todos os ossos: rotacao = mistura(nativo, pose) com o peso do quadro;
-	//  - o centro do corpo (4): tambem recebe o deslocamento da pose e o ENQUADRAMENTO da raiz autoral (osso 0:
-	//    e ai que o original poe a distancia a parede e a rotacao do corpo para a parede/corrida).
 	void ComposeBoneP(int bone, Tr * local, const float * out, float w)
 	{
-		// Ground locomotion uses Skyrim's own actor facing and root movement.
-		// NPC Root and the live root node (NPC COM in LE) stay entirely native;
-		// only articulated child bones receive the MISL pose.
-		if(bone == 0 || bone == 4) return;
+		// NPC Root [Root] stays 100% native so Havok capsule & camera stay aligned.
+		if(bone == 0) return;
+
 		const float * p = out + bone * 10;
 		float qn[4];
 		ToQuat(local->r, qn);
@@ -281,12 +323,38 @@ namespace
 		float q[4];
 		QSlerp(qn, p + 3, w, q);
 
+		if(bone == 4)
+		{
+			// NPC COM [COM ]: apply delta translation relative to MISL rest pose (preserves custom skeleton heights)
+			// plus procedural lean (pitch/roll) and smooth body yaw offset.
+			const float * r4 = g_rest + 4 * 10;
+			for(int k = 0; k < 3; ++k)
+				local->t[k] += (p[k] - r4[k]) * w;
+
+			float qPhys[4];
+			EulerYXZToQuat(-g_leanPitch * w, g_leanRoll * w, -g_bodyYawOffset * w, qPhys);
+			float qCombined[4];
+			QMul(qPhys, q, qCombined);
+			const float n = sqrtf(qCombined[0]*qCombined[0] + qCombined[1]*qCombined[1] + qCombined[2]*qCombined[2] + qCombined[3]*qCombined[3]);
+			if(n > 1e-6f) { q[0]=qCombined[0]/n; q[1]=qCombined[1]/n; q[2]=qCombined[2]/n; q[3]=qCombined[3]/n; }
+		}
+		else if(bone == 7)
+		{
+			// Subtle upper-body spine counter-lean on slopes & sharp turns
+			float qSpine[4];
+			EulerYXZToQuat(-g_leanPitch * 0.25f * w, g_leanRoll * 0.25f * w, 0.0f, qSpine);
+			float qCombined[4];
+			QMul(qSpine, q, qCombined);
+			const float n = sqrtf(qCombined[0]*qCombined[0] + qCombined[1]*qCombined[1] + qCombined[2]*qCombined[2] + qCombined[3]*qCombined[3]);
+			if(n > 1e-6f) { q[0]=qCombined[0]/n; q[1]=qCombined[1]/n; q[2]=qCombined[2]/n; q[3]=qCombined[3]/n; }
+		}
+
 		FromQuat(q, local->r);
 	}
 
 	void ComposeBone(int bone, Tr * local) { ComposeBoneP(bone, local, g_out, g_frameWeight); }
 
-	// Uma vez por quadro (na passagem "para baixo"): decide a pose final, com fusao de entrada, de saida e entre movimentos.
+	// Uma vez por quadro (na passagem "para baixo"): decide a pose final com Inertialization (mola critica).
 	void BeginFrame()
 	{
 		if(!g_qpcReady) { QueryPerformanceFrequency(&g_qpcFreq); QueryPerformanceCounter(&g_qpcLast); g_qpcReady = true; }
@@ -298,26 +366,63 @@ namespace
 
 		if(g_reqActive && g_restReady && FinitePose(g_reqPose))
 		{
-			if(g_curKey != g_reqKey)
+			const bool jump = (g_curKey != g_reqKey) || g_reqDiscontinuity;
+			g_reqDiscontinuity = false;
+
+			if(jump)
 			{
-				if(g_haveOut && g_weightRaw > 0.05f && g_reqBlend > 0.001f)
+				if(g_haveOut && g_weightRaw > 0.05f && g_inertialHalfLife > 0.005f)
 				{
-					memcpy(g_xfFrom, g_out, sizeof(g_out));
-					g_xfT = 0.0f; g_xfDur = g_reqBlend;
+					for(int b = 0; b < g_boneCount; ++b)
+					{
+						const float * qOld = g_out + b * 10 + 3;
+						const float * qNew = g_reqPose + b * 10 + 3;
+						const float qNewConj[4] = { -qNew[0], -qNew[1], -qNew[2], qNew[3] };
+						float qDelta[4];
+						QMul(qOld, qNewConj, qDelta);
+						float aa[3];
+						QuatToAxisAngle(qDelta, aa);
+						g_inRotOff[b][0] = aa[0];
+						g_inRotOff[b][1] = aa[1];
+						g_inRotOff[b][2] = aa[2];
+						g_inRotVel[b][0] = g_inRotVel[b][1] = g_inRotVel[b][2] = 0.0f;
+					}
+					for(int k = 0; k < 3; ++k)
+					{
+						g_inComPosOff[k] = g_out[4 * 10 + k] - g_reqPose[4 * 10 + k];
+						g_inComPosVel[k] = 0.0f;
+					}
 				}
-				else g_xfT = 1.0f;
+				else
+				{
+					memset(g_inRotOff, 0, sizeof(g_inRotOff));
+					memset(g_inRotVel, 0, sizeof(g_inRotVel));
+					memset(g_inComPosOff, 0, sizeof(g_inComPosOff));
+					memset(g_inComPosVel, 0, sizeof(g_inComPosVel));
+				}
 				g_curKey = g_reqKey;
 			}
 
-			if(g_xfT < 1.0f)
-			{
-				g_xfT += dt / g_xfDur;
-				if(g_xfT > 1.0f) g_xfT = 1.0f;
-				BlendPoses(g_xfFrom, g_reqPose, Ease(g_xfT), g_out);
-			}
-			else memcpy(g_out, g_reqPose, sizeof(g_out));
-			g_haveOut = true;
+			const float hl = (g_reqBlend > 0.005f && g_reqBlend < g_inertialHalfLife) ? g_reqBlend : g_inertialHalfLife;
+			SpringDecay3(g_inComPosOff, g_inComPosVel, hl, dt);
+			memcpy(g_out, g_reqPose, sizeof(g_out));
+			for(int k = 0; k < 3; ++k) g_out[4 * 10 + k] += g_inComPosOff[k];
 
+			for(int b = 0; b < g_boneCount; ++b)
+			{
+				if(fabsf(g_inRotOff[b][0]) + fabsf(g_inRotOff[b][1]) + fabsf(g_inRotOff[b][2]) > 1e-5f ||
+				   fabsf(g_inRotVel[b][0]) + fabsf(g_inRotVel[b][1]) + fabsf(g_inRotVel[b][2]) > 1e-5f)
+				{
+					SpringDecay3(g_inRotOff[b], g_inRotVel[b], hl, dt);
+					float qOff[4], qRes[4];
+					AxisAngleToQuat(g_inRotOff[b], qOff);
+					QMul(qOff, g_reqPose + b * 10 + 3, qRes);
+					const float n = sqrtf(qRes[0]*qRes[0] + qRes[1]*qRes[1] + qRes[2]*qRes[2] + qRes[3]*qRes[3]);
+					if(n > 1e-6f) { g_out[b*10+3]=qRes[0]/n; g_out[b*10+4]=qRes[1]/n; g_out[b*10+5]=qRes[2]/n; g_out[b*10+6]=qRes[3]/n; }
+				}
+			}
+
+			g_haveOut = true;
 			g_weightRaw = g_entryBlend > 0.001f ? g_weightRaw + dt / g_entryBlend : 1.0f;
 			if(g_weightRaw > 1.0f) g_weightRaw = 1.0f;
 		}
@@ -913,6 +1018,18 @@ void SceneHooksSetExitBlend(float seconds)
 	g_exitBlend = seconds < 0.0f ? 0.0f : (seconds > 1.5f ? 1.5f : seconds);
 }
 
+void SceneHooksSetInertialHalfLife(float seconds)
+{
+	g_inertialHalfLife = seconds < 0.01f ? 0.01f : (seconds > 0.50f ? 0.50f : seconds);
+}
+
+void SceneHooksSetBodyPhysics(float leanPitchRad, float leanRollRad, float bodyYawOffsetRad)
+{
+	g_leanPitch = leanPitchRad;
+	g_leanRoll = leanRollRad;
+	g_bodyYawOffset = bodyYawOffsetRad;
+}
+
 void SceneHooksBindBones(const int * entryIndex)
 {
 	InterlockedExchange(&g_retargetProbeLogged, 0);
@@ -956,13 +1073,14 @@ bool SceneHooksConfigureBoneCatalog(int boneCount, const char * const * names, c
 	return true;
 }
 
-void SceneHooksSetPose(bool active, const float * pose990, int key, float blendSeconds)
+void SceneHooksSetPose(bool active, const float * pose990, int key, float blendSeconds, bool discontinuity)
 {
 	if(active && pose990)
 	{
 		memcpy(g_reqPose, pose990, (size_t)g_boneCount * 10 * sizeof(float));
 		g_reqKey = key;
 		g_reqBlend = blendSeconds;
+		if(discontinuity) g_reqDiscontinuity = true;
 	}
 	InterlockedExchange(&g_reqActive, (active && pose990) ? 1 : 0);
 }

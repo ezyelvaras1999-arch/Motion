@@ -1,5 +1,4 @@
-// MISLMotionLE: private ground-locomotion prototype for Skyrim Legendary Edition.
-// It reads selected MISL clips directly and has no runtime dependency on FreeClimb.
+// MISLMotionLE: Motion Matching & Physics-Aware Ground Locomotion for Skyrim Legendary Edition.
 
 #include "skse/PluginAPI.h"
 #include "skse/skse_version.h"
@@ -70,9 +69,8 @@ extern "C"
 	{
 		if(!skse || !info) return false;
 		gLog.OpenRelative(CSIDL_MYDOCUMENTS, PLUGIN_LOG_FILE);
-		_MESSAGE("MISLMotionLE Phase 8.5 full frame range + physics feature continuity; native root (built " __DATE__ " " __TIME__ ")");
-		_MESSAGE("locomotion: playback uses complete MISL frame_range; NPC Root and live NPC COM transforms stay native");
-		_MESSAGE("orientation probe: logs source COM yaw only; DLL does not rotate or translate the live root");
+		_MESSAGE("MISLMotionLE v2.0 - Motion Matching + Speed Matching + Inertialization + COM/Slope Physics (built " __DATE__ " " __TIME__ ")");
+		_MESSAGE("locomotion: NPC Root stays native; NPC COM receives OUTT/OUTQ + lean/slope/yaw physics");
 		info->infoVersion = PluginInfo::kInfoVersion;
 		info->name = PLUGIN_NAME;
 		info->version = 2;
@@ -95,10 +93,7 @@ extern "C"
 			_MESSAGE("ABORTING: SKSE messaging interface unavailable");
 			return false;
 		}
-		_MESSAGE("loaded; waiting for DataLoaded to load ground clips without jumps, vaults or environment probes");
+		_MESSAGE("loaded; waiting for DataLoaded to initialize Motion Matching database");
 		return true;
 	}
 }
-
-
-
