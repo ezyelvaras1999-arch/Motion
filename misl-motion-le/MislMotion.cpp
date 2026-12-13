@@ -156,8 +156,8 @@ namespace
 		g_settings.turnDegreesPerSecond = 300.0f;
 		g_settings.leanStrength = 1.0f;
 		g_settings.slopeStrength = 1.0f;
-		g_settings.rateMin = 0.65f;
-		g_settings.rateMax = 1.45f;
+		g_settings.rateMin = 0.80f;
+		g_settings.rateMax = 1.25f;
 		g_settings.searchHz = 10.0f;
 
 		InterlockedExchange(&g_settingsInitialized, 1);

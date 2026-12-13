@@ -119,7 +119,20 @@ namespace
 		return -1;
 	}
 
-	void ClassifyClip(const Json & clip, const std::string & id, MislGait & gait, MislClipKind & kind, MislTerrain & terrain, int & dir8, bool & isLoop)
+		bool IsSpecialtyErraticClip(const std::string & id)
+	{
+		static const char * erratic[] = {
+			"hourglass", "diamond", "quad", "box_", "spin_", "reface",
+			"circle_strafe", "shuffle", "stumble", "limp", "injured", "drunk"
+		};
+		for(size_t i = 0; i < sizeof(erratic) / sizeof(erratic[0]); ++i)
+		{
+			if(ContainsCI(id, erratic[i])) return true;
+		}
+		return false;
+	}
+
+void ClassifyClip(const Json & clip, const std::string & id, MislGait & gait, MislClipKind & kind, MislTerrain & terrain, int & dir8, bool & isLoop)
 	{
 		gait = kGaitRun;
 		kind = kKindLoop;
@@ -156,7 +169,7 @@ namespace
 			else if(ContainsCI(id, "downhill") || ContainsCI(id, "_down_")) terrain = kTerrainDownhill;
 		}
 
-		if(clip.contains("loop_range") && clip["loop_range"].is_array() && clip["loop_range"].size() == 2)
+		if((kind == kKindLoop || kind == kKindIdle) && clip.contains("loop_range") && clip["loop_range"].is_array() && clip["loop_range"].size() == 2)
 			isLoop = true;
 	}
 }
@@ -456,7 +469,7 @@ bool MislDatabase::Load(const char * mislPath, char * error, size_t errorCap)
 			pc.info.sampleRate = rate;
 			pc.info.duration = dur;
 			pc.info.turnRadians = c.value("turn_radians", 0.0f);
-			pc.info.searchable = (pc.info.kind != kKindStop); // stops handled explicitly or searched when braking
+			pc.info.searchable = (pc.info.kind != kKindStop) && !IsSpecialtyErraticClip(id);
 
 			float speed = c.value("movedata_speed", 0.0f);
 			if(speed <= 0.0f && c.contains("displacement_xy") && c["displacement_xy"].is_array() && c["displacement_xy"].size() >= 2 && dur > 0.01f)
@@ -628,6 +641,15 @@ bool MislDatabase::Load(const char * mislPath, char * error, size_t errorCap)
 			(unsigned)m_clips.size(), m_sampleCount, m_sampleRate,
 			m_hasFeatures ? "yes" : "no", m_hasNorm ? "yes" : "no",
 			(double)(m_outq.size() + m_outt.size() * 4 + m_auxq.size() + m_featNorm.size() * 4 + m_featRaw.size() * 4) / (1024.0 * 1024.0));
+		if(m_hasFeatures)
+		{
+			_MESSAGE("MislDatabase FEAT NORM posMean=(%.3f,%.3f,%.3f,%.3f,%.3f,%.3f) posScale=(%.3f,%.3f,%.3f,%.3f,%.3f,%.3f)",
+				m_featMean[0], m_featMean[1], m_featMean[2], m_featMean[3], m_featMean[4], m_featMean[5],
+				m_featScale[0], m_featScale[1], m_featScale[2], m_featScale[3], m_featScale[4], m_featScale[5]);
+			_MESSAGE("MislDatabase FEAT NORM dirMean=(%.3f,%.3f,%.3f,%.3f,%.3f,%.3f) dirScale=(%.3f,%.3f,%.3f,%.3f,%.3f,%.3f)",
+				m_featMean[6], m_featMean[7], m_featMean[8], m_featMean[9], m_featMean[10], m_featMean[11],
+				m_featScale[6], m_featScale[7], m_featScale[8], m_featScale[9], m_featScale[10], m_featScale[11]);
+		}
 		return true;
 	}
 	catch(const std::exception & e)

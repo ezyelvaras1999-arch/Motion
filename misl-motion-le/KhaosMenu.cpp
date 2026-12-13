@@ -60,76 +60,176 @@ LRESULT CALLBACK MonitorWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if(wp) SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
 		return 0;
 	}
+	if(msg==WM_ERASEBKGND) return 1;
 	if(msg==WM_TIMER) { InvalidateRect(hwnd,NULL,FALSE); return 0; }
 	if(msg==WM_CLOSE) { InterlockedExchange(&g_monitorOpen,0); ShowWindow(hwnd,SW_HIDE); _MESSAGE("MISL monitor: closed independently"); return 0; }
 	if(msg==WM_PAINT) {
-		PAINTSTRUCT ps; HDC dc=BeginPaint(hwnd,&ps); RECT rc; GetClientRect(hwnd,&rc);
-		HBRUSH bg=CreateSolidBrush(RGB(20,26,34)); FillRect(dc,&rc,bg); DeleteObject(bg);
-		SetBkMode(dc,TRANSPARENT);
+		PAINTSTRUCT ps; HDC screenDc=BeginPaint(hwnd,&ps);
+		RECT rc; GetClientRect(hwnd,&rc);
+		const int w = rc.right > 60 ? rc.right : 60;
+		const int h = rc.bottom > 60 ? rc.bottom : 60;
 
-		HFONT fTitle=CreateFontA(18,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,"Segoe UI");
-		HFONT fBody=CreateFontA(15,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,"Consolas");
-		HGDIOBJ old=fTitle?SelectObject(dc,fTitle):NULL;
-		SetTextColor(dc,RGB(217,190,127));
-		const char * title="MISL MOTION LE - LIVE TELEMETRY";
-		TextOutA(dc,14,10,title,(int)strlen(title));
+		HDC dc = CreateCompatibleDC(screenDc);
+		HBITMAP bmp = CreateCompatibleBitmap(screenDc, w, h);
+		HGDIOBJ oldBmp = (dc && bmp) ? SelectObject(dc, bmp) : NULL;
+		HDC drawDc = (dc && bmp) ? dc : screenDc;
 
-		if(fBody) SelectObject(dc,fBody);
+		HBRUSH bg=CreateSolidBrush(RGB(18,22,29)); FillRect(drawDc,&rc,bg); DeleteObject(bg);
+		SetBkMode(drawDc,TRANSPARENT);
+
+		HFONT fTitle=CreateFontA(19,0,0,0,FW_BOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,"Segoe UI");
+		HFONT fSub=CreateFontA(15,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,"Segoe UI");
+		HFONT fBody=CreateFontA(14,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,"Segoe UI");
+		HFONT fMono=CreateFontA(14,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,"Consolas");
+		HGDIOBJ oldFont=fTitle?SelectObject(drawDc,fTitle):NULL;
+
 		MislMotionTelemetry t; MislMotionGetTelemetry(&t);
 
-		char line1[160], line2[160], line3[160], line4[160];
+		// Header bar
+		RECT hdrRc = {0, 0, w, 42};
+		HBRUSH hdrBr = CreateSolidBrush(RGB(25,31,41)); FillRect(drawDc,&hdrRc,hdrBr); DeleteObject(hdrBr);
+		SetTextColor(drawDc,RGB(224,196,132));
+		const char * title="MISL MOTION LE - MONITOR AO VIVO";
+		TextOutA(drawDc,16,11,title,(int)strlen(title));
+
+		// Status badge
+		const char * badgeText = !t.ready ? "A CARREGAR" : (t.active ? "ATIVO (MISL)" : "NATIVO (SKYRIM)");
+		COLORREF badgeCol = !t.ready ? RGB(130,130,140) : (t.active ? RGB(46,138,87) : RGB(156,108,42));
+		RECT badgeRc = {w - 156, 8, w - 14, 34};
+		HBRUSH badgeBr = CreateSolidBrush(badgeCol); FillRect(drawDc,&badgeRc,badgeBr); DeleteObject(badgeBr);
+		if(fSub) SelectObject(drawDc,fSub);
+		SetTextColor(drawDc,RGB(255,255,255));
+		DrawTextA(drawDc,badgeText,-1,&badgeRc,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+
+		const int pad = 16;
+		const int barW = (w - pad*2) > 80 ? (w - pad*2) : 80;
+
 		if(!t.ready) {
-			_snprintf_s(line1,sizeof(line1),_TRUNCATE,"Estado: A carregar base MISL...");
-			line2[0]=0; line3[0]=0; line4[0]=0;
+			if(fBody) SelectObject(drawDc,fBody);
+			SetTextColor(drawDc,RGB(220,225,232));
+			const char * msgLoad = "A carregar base MISMotionMatching.misl... Entre no jogo para iniciar.";
+			TextOutA(drawDc,pad,60,msgLoad,(int)strlen(msgLoad));
 		} else if(!t.active) {
-			_snprintf_s(line1,sizeof(line1),_TRUNCATE,"Estado: Grafo nativo (%s)", t.handoffReason);
-			_snprintf_s(line2,sizeof(line2),_TRUNCATE,"Vel: %.1f u/s  |  Slope: %.1f deg (%s)", t.speedXY, t.slopeDegrees, t.terrainName);
-			line3[0]=0; line4[0]=0;
+			const char * motivo = "Parado / sem movimento";
+			if(_stricmp(t.handoffReason,"combat")==0) motivo = "Em combate / arma sacada (nativo)";
+			else if(_stricmp(t.handoffReason,"tudm_dodge")==0) motivo = "Esquiva TUDM ativa (nativo)";
+			else if(_stricmp(t.handoffReason,"airborne")==0) motivo = "No ar / salto (nativo)";
+			else if(_stricmp(t.handoffReason,"swimming")==0) motivo = "Natacao (nativo)";
+			else if(_stricmp(t.handoffReason,"sneaking")==0) motivo = "Furtivo / agachado (nativo)";
+			else if(_stricmp(t.handoffReason,"mounted")==0) motivo = "Montado (nativo)";
+			else if(_stricmp(t.handoffReason,"menu")==0) motivo = "Menu aberto";
+			else if(_stricmp(t.handoffReason,"disabled")==0) motivo = "Grupo desativado no KHA-OS";
+
+			if(fSub) SelectObject(drawDc,fSub);
+			SetTextColor(drawDc,RGB(235,205,140));
+			char s1[180]; _snprintf_s(s1,sizeof(s1),_TRUNCATE,"Motivo: %s", motivo);
+			TextOutA(drawDc,pad,54,s1,(int)strlen(s1));
+
+			if(fBody) SelectObject(drawDc,fBody);
+			SetTextColor(drawDc,RGB(175,195,215));
+			char s2[180]; _snprintf_s(s2,sizeof(s2),_TRUNCATE,"Velocidade: %.0f u/s   |   Inclinacao do terreno: %+.1f deg (%s)", t.speedXY, t.slopeDegrees, t.terrainName);
+			TextOutA(drawDc,pad,82,s2,(int)strlen(s2));
 		} else {
-			_snprintf_s(line1,sizeof(line1),_TRUNCATE,"Clip: %s", t.clipId);
-			_snprintf_s(line2,sizeof(line2),_TRUNCATE,"%s / %s / %s  |  Vel: %.0f / %.0f u/s  |  Rate: %.2fx",
-				t.gaitName, t.kindName, t.terrainName, t.speedXY, t.desiredSpeed, t.playbackRate);
-			_snprintf_s(line3,sizeof(line3),_TRUNCATE,"Slope: %+.1f deg  |  Lean P:%+.1f R:%+.1f  |  YawOff: %+.1f deg",
-				t.slopeDegrees, t.leanPitchDeg, t.leanRollDeg, t.bodyYawOffsetDeg);
-			_snprintf_s(line4,sizeof(line4),_TRUNCATE,"MM Score: %.3f (%.2f ms)  |  Frame %d/%d (%d%%)",
-				t.matchScore, t.queryMs, t.frameIndex, t.frameCount, (int)(t.progressPct+0.5f));
-		}
+			const char * gaitPt = t.gaitName;
+			if(_stricmp(t.gaitName,"Run")==0) gaitPt="Corrida (Run)";
+			else if(_stricmp(t.gaitName,"Sprint")==0) gaitPt="Sprint";
+			else if(_stricmp(t.gaitName,"Walk")==0) gaitPt="Caminhada (Walk)";
+			else if(_stricmp(t.gaitName,"Idle")==0) gaitPt="Parado (Idle)";
+			else if(_stricmp(t.gaitName,"Transition")==0) gaitPt="Transicao";
 
-		SetTextColor(dc,RGB(237,231,214)); TextOutA(dc,14,38,line1,(int)strlen(line1));
-		SetTextColor(dc,RGB(165,198,224)); if(line2[0]) TextOutA(dc,14,60,line2,(int)strlen(line2));
-		SetTextColor(dc,RGB(217,190,127)); if(line3[0]) TextOutA(dc,14,82,line3,(int)strlen(line3));
-		SetTextColor(dc,RGB(154,163,173)); if(line4[0]) TextOutA(dc,14,104,line4,(int)strlen(line4));
+			const char * kindPt = t.kindName;
+			if(_stricmp(t.kindName,"Loop")==0) kindPt="Ciclo";
+			else if(_stricmp(t.kindName,"Start")==0) kindPt="Inicio";
+			else if(_stricmp(t.kindName,"Stop")==0) kindPt="Paragem";
+			else if(_stricmp(t.kindName,"Turn")==0) kindPt="Virada";
 
-		// Frame progress bar
-		const int width=(rc.right-28)>40?rc.right-28:40;
-		RECT bar={14,132,14+width,144};
-		HBRUSH track=CreateSolidBrush(RGB(50,58,68)); FillRect(dc,&bar,track); DeleteObject(track);
-		int pct=(int)(t.progressPct+0.5f); if(pct<0)pct=0; if(pct>100)pct=100;
-		if(t.active) {
-			RECT fill={14,132,14+width*pct/100,144};
-			HBRUSH fbr=CreateSolidBrush(RGB(143,209,176)); FillRect(dc,&fill,fbr); DeleteObject(fbr);
-		}
+			const char * terPt = "Plano";
+			if(_stricmp(t.terrainName,"uphill")==0) terPt="Subida";
+			else if(_stricmp(t.terrainName,"downhill")==0) terPt="Descida";
 
-		// L / R foot contact bars
-		RECT lBox={14,154,14+width/2-6,170}, rBox={14+width/2+6,154,14+width,170};
-		HBRUSH cTrack=CreateSolidBrush(RGB(42,48,56));
-		FillRect(dc,&lBox,cTrack); FillRect(dc,&rBox,cTrack);
-		DeleteObject(cTrack);
-		if(t.active) {
-			HBRUSH lFill=CreateSolidBrush(t.contactL>0.5f?RGB(110,210,130):RGB(90,110,130));
-			HBRUSH rFill=CreateSolidBrush(t.contactR>0.5f?RGB(110,210,130):RGB(90,110,130));
+			// Row 1: Gait / Kind / Terrain
+			if(fSub) SelectObject(drawDc,fSub);
+			SetTextColor(drawDc,RGB(235,239,245));
+			char row1[180];
+			_snprintf_s(row1,sizeof(row1),_TRUNCATE,"Modo: %s   |   Fase: %s   |   Terreno: %s (%+.1f deg)", gaitPt, kindPt, terPt, t.slopeDegrees);
+			TextOutA(drawDc,pad,52,row1,(int)strlen(row1));
+
+			// Row 2: Clip ID
+			if(fMono) SelectObject(drawDc,fMono);
+			SetTextColor(drawDc,RGB(150,210,185));
+			char row2[180];
+			_snprintf_s(row2,sizeof(row2),_TRUNCATE,"Animacao: %s", t.clipId);
+			RECT clipRc = {pad, 76, w - pad, 96};
+			DrawTextA(drawDc,row2,-1,&clipRc,DT_LEFT|DT_SINGLELINE|DT_END_ELLIPSIS);
+
+			// Row 3: Speed bar
+			if(fBody) SelectObject(drawDc,fBody);
+			SetTextColor(drawDc,RGB(185,205,225));
+			char row3[180];
+			_snprintf_s(row3,sizeof(row3),_TRUNCATE,"Velocidade: %.0f / %.0f u/s   |   Ritmo do Clip: %.2fx", t.speedXY, t.desiredSpeed, t.playbackRate);
+			TextOutA(drawDc,pad,102,row3,(int)strlen(row3));
+
+			RECT sTrack={pad,123,pad+barW,131};
+			HBRUSH trBr=CreateSolidBrush(RGB(40,48,60)); FillRect(drawDc,&sTrack,trBr); DeleteObject(trBr);
+			float spFrac = t.speedXY / 520.0f; if(spFrac<0)spFrac=0; if(spFrac>1)spFrac=1;
+			RECT sFill={pad,123,pad+(int)(barW*spFrac),131};
+			HBRUSH sfBr=CreateSolidBrush(RGB(92,175,230)); FillRect(drawDc,&sFill,sfBr); DeleteObject(sfBr);
+
+			// Row 4: Lean & Yaw
+			SetTextColor(drawDc,RGB(224,196,132));
+			char row4[180];
+			_snprintf_s(row4,sizeof(row4),_TRUNCATE,"Inclinacao do Corpo: Frente %+.1f deg  |  Lateral %+.1f deg  |  Giro Tronco: %+.1f deg",
+				t.leanPitchDeg, t.leanRollDeg, t.bodyYawOffsetDeg);
+			TextOutA(drawDc,pad,142,row4,(int)strlen(row4));
+
+			// Row 5: Match Quality
+			const char * qual = "Otima";
+			COLORREF qCol = RGB(115,215,145);
+			if(t.matchScore > 25.0f) { qual = "Ruim (Score alto)"; qCol = RGB(235,105,105); }
+			else if(t.matchScore > 8.0f) { qual = "Media"; qCol = RGB(235,195,95); }
+			SetTextColor(drawDc,qCol);
+			char row5[180];
+			_snprintf_s(row5,sizeof(row5),_TRUNCATE,"Motion Matching: %s (Score: %.2f | %.2f ms)   |   Frame %d / %d (%d%%)",
+				qual, t.matchScore, t.queryMs, t.frameIndex, t.frameCount, (int)(t.progressPct+0.5f));
+			TextOutA(drawDc,pad,166,row5,(int)strlen(row5));
+
+			// Clip progress bar
+			RECT bar={pad,190,pad+barW,202};
+			HBRUSH track=CreateSolidBrush(RGB(44,52,64)); FillRect(drawDc,&bar,track); DeleteObject(track);
+			int pct=(int)(t.progressPct+0.5f); if(pct<0)pct=0; if(pct>100)pct=100;
+			RECT fill={pad,190,pad+barW*pct/100,202};
+			HBRUSH fbr=CreateSolidBrush(RGB(143,209,176)); FillRect(drawDc,&fill,fbr); DeleteObject(fbr);
+
+			// L / R foot contact bars
+			const int halfW = (barW - 12) / 2;
+			RECT lBox={pad,214,pad+halfW,236}, rBox={pad+halfW+12,214,pad+barW,236};
+			HBRUSH cTrack=CreateSolidBrush(RGB(38,44,54));
+			FillRect(drawDc,&lBox,cTrack); FillRect(drawDc,&rBox,cTrack);
+			DeleteObject(cTrack);
+
+			HBRUSH lFill=CreateSolidBrush(t.contactL>0.5f?RGB(56,160,96):RGB(74,92,112));
+			HBRUSH rFill=CreateSolidBrush(t.contactR>0.5f?RGB(56,160,96):RGB(74,92,112));
 			RECT lf=lBox; lf.right=lf.left+(int)((lBox.right-lBox.left)*(t.contactL<0?0:(t.contactL>1?1:t.contactL)));
 			RECT rf=rBox; rf.right=rf.left+(int)((rBox.right-rBox.left)*(t.contactR<0?0:(t.contactR>1?1:t.contactR)));
-			FillRect(dc,&lf,lFill); FillRect(dc,&rf,rFill);
+			FillRect(drawDc,&lf,lFill); FillRect(drawDc,&rf,rFill);
 			DeleteObject(lFill); DeleteObject(rFill);
-		}
-		SetTextColor(dc,RGB(237,231,214));
-		TextOutA(dc,20,155,"Contact L",9);
-		TextOutA(dc,14+width/2+12,155,"Contact R",9);
 
-		if(old) SelectObject(dc,old);
+			SetTextColor(drawDc,RGB(240,242,246));
+			DrawTextA(drawDc,t.contactL>0.5f?"Pe Esquerdo (L): APOIADO":"Pe Esquerdo (L): NO AR",-1,&lBox,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+			DrawTextA(drawDc,t.contactR>0.5f?"Pe Direito (R): APOIADO":"Pe Direito (R): NO AR",-1,&rBox,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+		}
+
+		if(dc && bmp) {
+			BitBlt(screenDc, 0, 0, w, h, dc, 0, 0, SRCCOPY);
+			SelectObject(dc, oldBmp);
+			DeleteObject(bmp);
+			DeleteDC(dc);
+		}
+		if(oldFont) SelectObject(drawDc,oldFont);
 		if(fTitle) DeleteObject(fTitle);
+		if(fSub) DeleteObject(fSub);
 		if(fBody) DeleteObject(fBody);
+		if(fMono) DeleteObject(fMono);
 		EndPaint(hwnd,&ps); return 0;
 	}
 	return DefWindowProcA(hwnd,msg,wp,lp);
@@ -139,7 +239,7 @@ DWORD WINAPI MonitorWindowThread(LPVOID)
 	const char * cls="MISLMotionLE_MonitorWindow";
 	WNDCLASSEXA wc={sizeof(wc)}; wc.lpfnWndProc=MonitorWndProc; wc.hInstance=GetModuleHandleA(NULL); wc.lpszClassName=cls; wc.hCursor=LoadCursor(NULL,IDC_ARROW); wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
 	RegisterClassExA(&wc);
-	g_monitorHwnd=CreateWindowExA(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,cls,"MISL Motion Live Monitor",WS_OVERLAPPED|WS_CAPTION|WS_THICKFRAME|WS_SYSMENU,80,80,620,220,NULL,NULL,wc.hInstance,NULL);
+	g_monitorHwnd=CreateWindowExA(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,cls,"MISL Motion Live Monitor",WS_OVERLAPPED|WS_CAPTION|WS_THICKFRAME|WS_SYSMENU,80,80,680,295,NULL,NULL,wc.hInstance,NULL);
 	if(!g_monitorHwnd) { _MESSAGE("MISL monitor: independent window creation failed (%u)",GetLastError()); return 0; }
 	SetTimer(g_monitorHwnd,1,80,NULL);
 	if(InterlockedCompareExchange(&g_monitorOpen,0,0)) ShowWindow(g_monitorHwnd,SW_SHOWNOACTIVATE);

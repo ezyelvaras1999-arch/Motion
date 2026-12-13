@@ -325,11 +325,13 @@ namespace
 
 		if(bone == 4)
 		{
-			// NPC COM [COM ]: apply delta translation relative to MISL rest pose (preserves custom skeleton heights)
-			// plus procedural lean (pitch/roll) and smooth body yaw offset.
+			// NPC COM [COM ]: keep X/Y centered over Havok capsule (tiny hip sway only) and clamp Z bobbing
+			// so root-motion offsets in MISL clips never pull the character off-center or into the ground.
 			const float * r4 = g_rest + 4 * 10;
-			for(int k = 0; k < 3; ++k)
-				local->t[k] += (p[k] - r4[k]) * w;
+			auto clampS = [](float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); };
+			local->t[0] += clampS(p[0] - r4[0], -1.5f, 1.5f) * w;
+			local->t[1] += clampS(p[1] - r4[1], -1.5f, 1.5f) * w;
+			local->t[2] += clampS(p[2] - r4[2], -6.0f, 5.0f) * w;
 
 			float qPhys[4];
 			EulerYXZToQuat(-g_leanPitch * w, g_leanRoll * w, -g_bodyYawOffset * w, qPhys);
@@ -338,9 +340,9 @@ namespace
 			const float n = sqrtf(qCombined[0]*qCombined[0] + qCombined[1]*qCombined[1] + qCombined[2]*qCombined[2] + qCombined[3]*qCombined[3]);
 			if(n > 1e-6f) { q[0]=qCombined[0]/n; q[1]=qCombined[1]/n; q[2]=qCombined[2]/n; q[3]=qCombined[3]/n; }
 		}
-		else if(bone == 7)
+		else if(bone == 24)
 		{
-			// Subtle upper-body spine counter-lean on slopes & sharp turns
+			// Subtle upper-body spine counter-lean on slopes & sharp turns (NPC Spine [Spn0] = bone 24)
 			float qSpine[4];
 			EulerYXZToQuat(-g_leanPitch * 0.25f * w, g_leanRoll * 0.25f * w, 0.0f, qSpine);
 			float qCombined[4];
@@ -1025,9 +1027,10 @@ void SceneHooksSetInertialHalfLife(float seconds)
 
 void SceneHooksSetBodyPhysics(float leanPitchRad, float leanRollRad, float bodyYawOffsetRad)
 {
-	g_leanPitch = leanPitchRad;
-	g_leanRoll = leanRollRad;
-	g_bodyYawOffset = bodyYawOffsetRad;
+	auto clampP = [](float v, float lo, float hi) { return !(v == v) ? 0.0f : (v < lo ? lo : (v > hi ? hi : v)); };
+	g_leanPitch = clampP(leanPitchRad, -0.30f, 0.30f);
+	g_leanRoll = clampP(leanRollRad, -0.30f, 0.30f);
+	g_bodyYawOffset = clampP(bodyYawOffsetRad, -0.45f, 0.45f);
 }
 
 void SceneHooksBindBones(const int * entryIndex)

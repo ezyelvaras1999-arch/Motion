@@ -73,24 +73,29 @@ int MotionMatcher::RunSearch(const MislDatabase & db, const MotionPhysicsState &
 	const float * mean = db.FeatureMean();
 	const float * scale = db.FeatureScale();
 
-	// Build normalized 27-float query vector:
-	// [0..11]: 3 future trajectory points (posX, posY, dirX, dirY)
+	// Build normalized 27-float query vector matching MISL FEAT layout:
+	// [0..5]:  3 future trajectory positions (posX_0, posY_0, posX_1, posY_1, posX_2, posY_2)
+	// [6..11]: 3 future trajectory directions (dirX_0, dirY_0, dirX_1, dirY_1, dirX_2, dirY_2)
 	// [12..26]: pose/velocity continuity from current sample (or 0 if none)
 	float qNorm[MislDatabase::kFeatureDim];
-	for(int i = 0; i < 3; ++i)
+	const float rawTraj[12] = {
+		physics.trajectory[0].posX * m_trajUnitScale,
+		physics.trajectory[0].posY * m_trajUnitScale,
+		physics.trajectory[1].posX * m_trajUnitScale,
+		physics.trajectory[1].posY * m_trajUnitScale,
+		physics.trajectory[2].posX * m_trajUnitScale,
+		physics.trajectory[2].posY * m_trajUnitScale,
+		physics.trajectory[0].dirX,
+		physics.trajectory[0].dirY,
+		physics.trajectory[1].dirX,
+		physics.trajectory[1].dirY,
+		physics.trajectory[2].dirX,
+		physics.trajectory[2].dirY
+	};
+	for(int idx = 0; idx < 12; ++idx)
 	{
-		const TrajectoryPoint & tp = physics.trajectory[i];
-		const float raw[4] = {
-			tp.posX * m_trajUnitScale,
-			tp.posY * m_trajUnitScale,
-			tp.dirX,
-			tp.dirY
-		};
-		for(int k = 0; k < 4; ++k)
-		{
-			const int idx = i * 4 + k;
-			qNorm[idx] = (raw[k] - mean[idx]) / scale[idx];
-		}
+		const float sc = scale[idx] > 1e-4f ? scale[idx] : 1.0f;
+		qNorm[idx] = (rawTraj[idx] - mean[idx]) / sc;
 	}
 
 	const float * curFeat = NULL;
@@ -108,8 +113,9 @@ int MotionMatcher::RunSearch(const MislDatabase & db, const MotionPhysicsState &
 		qNorm[k] = curFeat ? curFeat[k] : 0.0f;
 
 	const MislGait wantGait = physics.desiredGait;
-	const float wTraj = 1.35f;
-	const float wPose = curFeat ? 0.65f : 0.0f;
+	const int wantDir8 = physics.hasInput ? Dir8FromLocal(physics.desiredLocalDirX, physics.desiredLocalDirY) : kDirF;
+	const float wTraj = 1.40f;
+	const float wPose = curFeat ? 0.35f : 0.0f;
 
 	float bestScore = 1.0e30f;
 	int bestClip = -1;
@@ -139,9 +145,19 @@ int MotionMatcher::RunSearch(const MislDatabase & db, const MotionPhysicsState &
 			if(clip->gait != kGaitIdle && clip->kind != kKindStop && clip->kind != kKindTurn) continue;
 		}
 
-		// Terrain bias
+		// Clip quality & directional consistency bias
 		float clipBias = 0.0f;
-		if(clip->terrain != physics.terrain) clipBias += 0.35f;
+		if(clip->terrain != physics.terrain) clipBias += 0.40f;
+		if(strstr(clip->id.c_str(), "relaxed") != NULL) clipBias += 0.30f;
+		if(physics.speedXY > 130.0f && (clip->kind == kKindStart || clip->kind == kKindTransition))
+			clipBias += 1.50f;
+		if(physics.hasInput && clip->dir8 >= 0 && clip->dir8 != wantDir8)
+		{
+			int diff = abs(clip->dir8 - wantDir8);
+			if(diff > 4) diff = 8 - diff;
+			if(diff == 1) clipBias += 1.50f;
+			else clipBias += 8.00f;
+		}
 
 		// Don't jump to the very last frame of a non-loop clip
 		const uint32_t searchableFrames = clip->loop ? clip->frameCount : (clip->frameCount > 4 ? clip->frameCount - 4 : clip->frameCount);
@@ -170,9 +186,12 @@ int MotionMatcher::RunSearch(const MislDatabase & db, const MotionPhysicsState &
 
 			float score = wTraj * trajCost + wPose * poseCost + clipBias;
 
-			// Continuing-frame bias to avoid micro-jitter
-			if((int)ci == m_curClip && fabsf((float)f - m_curFrame) < 4.0f)
-				score -= 0.25f;
+			// Continuing-clip hysteresis to prevent erratic frame-to-frame switching
+			if((int)ci == m_curClip)
+			{
+				score -= 0.45f;
+				if(fabsf((float)f - m_curFrame) < 6.0f) score -= 0.65f;
+			}
 
 			if(score < bestScore)
 			{
@@ -271,7 +290,7 @@ MotionMatchResult MotionMatcher::Tick(const MislDatabase & db, const MotionPhysi
 
 	// Compute dynamic playback rate (Speed Matching)
 	float pbRate = 1.0f;
-	if(params.speedMatchingEnabled && clip->clipSpeed > 15.0f && physics.speedXY > 10.0f)
+	if(params.speedMatchingEnabled && clip->kind == kKindLoop && clip->clipSpeed > 25.0f && physics.speedXY > 40.0f)
 	{
 		pbRate = ClampF(physics.speedXY / clip->clipSpeed, params.rateMin, params.rateMax);
 	}
