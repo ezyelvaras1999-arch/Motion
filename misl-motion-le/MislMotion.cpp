@@ -149,15 +149,15 @@ namespace
 		g_settings.tudmHandoffSeconds = 0.85f;
 		g_settings.baseGaitWalk = false;
 
-		g_settings.motionMatchingEnabled = true;
+		g_settings.motionMatchingEnabled = false;
 		g_settings.speedMatchingEnabled = true;
 		g_settings.blendHalfLife = 0.12f;
 		g_settings.accelerationSeconds = 0.18f;
 		g_settings.turnDegreesPerSecond = 300.0f;
-		g_settings.leanStrength = 1.0f;
-		g_settings.slopeStrength = 1.0f;
-		g_settings.rateMin = 0.80f;
-		g_settings.rateMax = 1.25f;
+		g_settings.leanStrength = 0.0f;
+		g_settings.slopeStrength = 0.0f;
+		g_settings.rateMin = 0.85f;
+		g_settings.rateMax = 1.15f;
 		g_settings.searchHz = 10.0f;
 
 		InterlockedExchange(&g_settingsInitialized, 1);
@@ -603,7 +603,10 @@ void MislMotionTick()
 		g_lastClipIndex = match.clipIndex;
 	}
 
-	SceneHooksSetBodyPhysics(phys.leanPitch, phys.leanRoll, phys.bodyYawOffset);
+	if(settings.leanStrength > 0.01f || settings.slopeStrength > 0.01f)
+		SceneHooksSetBodyPhysics(phys.leanPitch, phys.leanRoll, phys.bodyYawOffset);
+	else
+		SceneHooksSetBodyPhysics(0.0f, 0.0f, 0.0f);
 	SceneHooksSetPose(true, g_pose, g_poseKey, settings.blendHalfLife, match.discontinuity);
 	g_wasActive = true;
 

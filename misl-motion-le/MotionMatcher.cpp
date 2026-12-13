@@ -94,8 +94,7 @@ int MotionMatcher::RunSearch(const MislDatabase & db, const MotionPhysicsState &
 	};
 	for(int idx = 0; idx < 12; ++idx)
 	{
-		const float sc = scale[idx] > 1e-4f ? scale[idx] : 1.0f;
-		qNorm[idx] = (rawTraj[idx] - mean[idx]) / sc;
+		qNorm[idx] = (rawTraj[idx] - mean[idx]) * scale[idx];
 	}
 
 	const float * curFeat = NULL;
@@ -273,13 +272,24 @@ MotionMatchResult MotionMatcher::Tick(const MislDatabase & db, const MotionPhysi
 	}
 	else
 	{
-		// Fallback directional selection when Motion Matching is disabled or FEAT is absent
-		const int dir8 = Dir8FromLocal(physics.desiredLocalDirX, physics.desiredLocalDirY);
+		// Clean 8-direction deterministic selection (Walk / Run / Sprint neutral loops)
+		const int dir8 = physics.hasInput ? Dir8FromLocal(physics.desiredLocalDirX, physics.desiredLocalDirY) : kDirF;
 		const int fb = db.FindFallbackClip(gait, kKindLoop, dir8);
+		m_lastScore = 0.0f;
+		m_lastQueryMs = 0.0f;
 		if(fb >= 0 && fb != m_curClip)
 		{
+			// Preserve normalized cycle phase when switching direction in the same gait
+			float phase = 0.0f;
+			if(m_curClip >= 0 && !gaitChanged)
+			{
+				const MislClipInfo * prevC = db.GetClip((uint32_t)m_curClip);
+				if(prevC && prevC->frameCount > 1)
+					phase = ClampF(m_curFrame / (float)(prevC->frameCount - 1), 0.0f, 1.0f);
+			}
+			const MislClipInfo * nextC = db.GetClip((uint32_t)fb);
 			m_curClip = fb;
-			m_curFrame = 0.0f;
+			m_curFrame = nextC && nextC->frameCount > 1 ? phase * (float)(nextC->frameCount - 1) : 0.0f;
 			res.discontinuity = true;
 		}
 	}

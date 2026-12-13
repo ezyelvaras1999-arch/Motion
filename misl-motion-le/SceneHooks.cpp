@@ -329,18 +329,19 @@ namespace
 			// so root-motion offsets in MISL clips never pull the character off-center or into the ground.
 			const float * r4 = g_rest + 4 * 10;
 			auto clampS = [](float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); };
-			local->t[0] += clampS(p[0] - r4[0], -1.5f, 1.5f) * w;
-			local->t[1] += clampS(p[1] - r4[1], -1.5f, 1.5f) * w;
-			local->t[2] += clampS(p[2] - r4[2], -6.0f, 5.0f) * w;
+			local->t[2] += clampS(p[2] - r4[2], -3.0f, 3.0f) * w;
 
-			float qPhys[4];
-			EulerYXZToQuat(-g_leanPitch * w, g_leanRoll * w, -g_bodyYawOffset * w, qPhys);
-			float qCombined[4];
-			QMul(qPhys, q, qCombined);
-			const float n = sqrtf(qCombined[0]*qCombined[0] + qCombined[1]*qCombined[1] + qCombined[2]*qCombined[2] + qCombined[3]*qCombined[3]);
-			if(n > 1e-6f) { q[0]=qCombined[0]/n; q[1]=qCombined[1]/n; q[2]=qCombined[2]/n; q[3]=qCombined[3]/n; }
+			if(fabsf(g_leanPitch) + fabsf(g_leanRoll) + fabsf(g_bodyYawOffset) > 1e-4f)
+			{
+				float qPhys[4];
+				EulerYXZToQuat(-g_leanPitch * w, g_leanRoll * w, -g_bodyYawOffset * w, qPhys);
+				float qCombined[4];
+				QMul(qPhys, q, qCombined);
+				const float n = sqrtf(qCombined[0]*qCombined[0] + qCombined[1]*qCombined[1] + qCombined[2]*qCombined[2] + qCombined[3]*qCombined[3]);
+				if(n > 1e-6f) { q[0]=qCombined[0]/n; q[1]=qCombined[1]/n; q[2]=qCombined[2]/n; q[3]=qCombined[3]/n; }
+			}
 		}
-		else if(bone == 24)
+		else if(bone == 24 && (fabsf(g_leanPitch) + fabsf(g_leanRoll) > 1e-4f))
 		{
 			// Subtle upper-body spine counter-lean on slopes & sharp turns (NPC Spine [Spn0] = bone 24)
 			float qSpine[4];

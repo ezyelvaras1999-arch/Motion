@@ -182,15 +182,21 @@ LRESULT CALLBACK MonitorWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 				t.leanPitchDeg, t.leanRollDeg, t.bodyYawOffsetDeg);
 			TextOutA(drawDc,pad,142,row4,(int)strlen(row4));
 
-			// Row 5: Match Quality
-			const char * qual = "Otima";
-			COLORREF qCol = RGB(115,215,145);
-			if(t.matchScore > 25.0f) { qual = "Ruim (Score alto)"; qCol = RGB(235,105,105); }
-			else if(t.matchScore > 8.0f) { qual = "Media"; qCol = RGB(235,195,95); }
-			SetTextColor(drawDc,qCol);
+			// Row 5: Selection / Match Quality
 			char row5[180];
-			_snprintf_s(row5,sizeof(row5),_TRUNCATE,"Motion Matching: %s (Score: %.2f | %.2f ms)   |   Frame %d / %d (%d%%)",
-				qual, t.matchScore, t.queryMs, t.frameIndex, t.frameCount, (int)(t.progressPct+0.5f));
+			if(t.queryMs <= 0.0001f && t.matchScore <= 0.0001f) {
+				SetTextColor(drawDc,RGB(115,215,145));
+				_snprintf_s(row5,sizeof(row5),_TRUNCATE,"Selecao: 8 Direcoes (Loop limpo)   |   Frame %d / %d (%d%%)",
+					t.frameIndex, t.frameCount, (int)(t.progressPct+0.5f));
+			} else {
+				const char * qual = "Otima";
+				COLORREF qCol = RGB(115,215,145);
+				if(t.matchScore > 25.0f) { qual = "Ruim (Score alto)"; qCol = RGB(235,105,105); }
+				else if(t.matchScore > 8.0f) { qual = "Media"; qCol = RGB(235,195,95); }
+				SetTextColor(drawDc,qCol);
+				_snprintf_s(row5,sizeof(row5),_TRUNCATE,"Motion Matching: %s (Score: %.2f | %.2f ms)   |   Frame %d / %d (%d%%)",
+					qual, t.matchScore, t.queryMs, t.frameIndex, t.frameCount, (int)(t.progressPct+0.5f));
+			}
 			TextOutA(drawDc,pad,166,row5,(int)strlen(row5));
 
 			// Clip progress bar

@@ -616,11 +616,11 @@ bool MislDatabase::Load(const char * mislPath, char * error, size_t errorCap)
 				const double mean = sum[k] / (double)m_sampleCount;
 				const double var = sumSq[k] / (double)m_sampleCount - mean * mean;
 				m_featMean[k] = (float)mean;
-				m_featScale[k] = (float)sqrt(var > 1e-6 ? var : 1e-6);
+				m_featScale[k] = 1.0f / (float)sqrt(var > 1e-6 ? var : 1e-6);
 			}
 		}
 
-		// Normalize all FEAT rows
+		// Normalize all FEAT rows (NORM stores invScale = 1 / stddev)
 		if(hasFeatSec)
 		{
 			for(uint32_t s = 0; s < m_sampleCount; ++s)
@@ -630,7 +630,7 @@ bool MislDatabase::Load(const char * mislPath, char * error, size_t errorCap)
 				for(int k = 0; k < kFeatureDim; ++k)
 				{
 					const float v = (src[k] == src[k] && fabsf(src[k]) < 1e10f) ? src[k] : m_featMean[k];
-					dst[k] = (v - m_featMean[k]) / m_featScale[k];
+					dst[k] = (v - m_featMean[k]) * m_featScale[k];
 				}
 			}
 		}
@@ -670,22 +670,23 @@ const MislClipInfo * MislDatabase::GetClip(uint32_t clipIndex) const
 
 int MislDatabase::FindFallbackClip(MislGait gait, MislClipKind kind, int dir8) const
 {
-	int best = -1;
+	int bestIdx = -1;
+	int bestScore = -9999;
 	for(size_t i = 0; i < m_clips.size(); ++i)
 	{
 		const MislClipInfo & c = m_clips[i];
-		if(c.gait == gait && c.kind == kind && c.dir8 == dir8)
-		{
-			if(c.terrain == kTerrainLevel) return (int)i;
-			if(best < 0) best = (int)i;
-		}
+		if(!c.searchable || c.gait != gait || c.kind != kind) continue;
+		int sc = 0;
+		if(c.dir8 == dir8) sc += 1000;
+		else if(c.dir8 == kDirF) sc += 100;
+		if(c.terrain == kTerrainLevel) sc += 200;
+		if(ContainsCI(c.id, "neutral")) sc += 50;
+		if(ContainsCI(c.id, "relaxed")) sc -= 20;
+		if(ContainsCI(c.id, "slope")) sc -= 50;
+		if(c.loop) sc += 30;
+		if(sc > bestScore) { bestScore = sc; bestIdx = (int)i; }
 	}
-	if(best >= 0) return best;
-	for(size_t i = 0; i < m_clips.size(); ++i)
-	{
-		if(m_clips[i].gait == gait && m_clips[i].kind == kind) return (int)i;
-	}
-	return -1;
+	return bestIdx;
 }
 
 const float * MislDatabase::NormalizedFeature(uint32_t localSample) const
