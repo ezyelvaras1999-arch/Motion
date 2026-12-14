@@ -37,6 +37,7 @@ void MotionMatcher::Reset()
 	m_curFrame = 0.0f;
 	m_searchTimer = 0.0f;
 	m_lastGait = kGaitIdle;
+	m_lastDir8 = kDirF;
 	m_lastScore = 0.0f;
 	m_lastQueryMs = 0.0f;
 	m_trajUnitScale = 1.0f;
@@ -273,7 +274,10 @@ MotionMatchResult MotionMatcher::Tick(const MislDatabase & db, const MotionPhysi
 	else
 	{
 		// Clean 8-direction deterministic selection (Walk / Run / Sprint neutral loops)
-		const int dir8 = physics.hasInput ? Dir8FromLocal(physics.desiredLocalDirX, physics.desiredLocalDirY) : kDirF;
+		// Preserve last movement direction during deceleration so releasing W/S never snaps to another direction
+		if(physics.hasInput)
+			m_lastDir8 = Dir8FromLocal(physics.desiredLocalDirX, physics.desiredLocalDirY);
+		const int dir8 = m_lastDir8;
 		const int fb = db.FindFallbackClip(gait, kKindLoop, dir8);
 		m_lastScore = 0.0f;
 		m_lastQueryMs = 0.0f;

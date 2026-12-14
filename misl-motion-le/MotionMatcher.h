@@ -46,6 +46,7 @@ private:
 	float m_curFrame;           // relative to clip's localStart [0 .. frameCount-1]
 	float m_searchTimer;
 	MislGait m_lastGait;
+	int m_lastDir8;
 	float m_lastScore;
 	float m_lastQueryMs;
 	float m_trajUnitScale;      // auto-calibrated Skyrim units -> FEAT trajectory units

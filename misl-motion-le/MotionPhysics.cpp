@@ -338,15 +338,8 @@ void MotionPhysics::Update(float dt, const MotionPhysicsParams & params, bool el
 	m_smoothedLeanPitch = ExpSmooth(m_smoothedLeanPitch, targetLeanPitch, 0.09f, dt);
 	m_smoothedLeanRoll = ExpSmooth(m_smoothedLeanRoll, targetLeanRoll, 0.09f, dt);
 
-	// Smooth body yaw offset when strafing or turning
+	// Vanilla forward-facing movement: keep bodyYawOffset at 0 (no TDM body turning)
 	float targetBodyYaw = 0.0f;
-	if(eligible && hasInput)
-	{
-		// Subtle hip lead toward movement direction when strafing (up to +-25 deg; legs/clips handle the rest)
-		const float moveAngle = atan2f(inX, inY);
-		if(fabsf(inY) >= 0.0f)
-			targetBodyYaw = ClampF(moveAngle * 0.28f, -0.45f, 0.45f);
-	}
 	const float maxStep = params.turnDegreesPerSecond * kDeg2Rad * dt;
 	const float prevBodyYaw = m_bodyYawOffset;
 	SpringDamperExact(m_bodyYawOffset, m_bodyYawVel, targetBodyYaw, ClampF(params.angularHalfLife, 0.04f, 0.5f), dt);
