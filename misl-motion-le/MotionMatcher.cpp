@@ -495,7 +495,9 @@ MotionMatchResult MotionMatcher::Tick(const MislDatabase & db, const MotionPhysi
 	// Advance frame cursor
 	const float maxFrame = (float)(clip->frameCount - 1);
 	const float first = pcfg.trimEnabled ? maxFrame * ClampF(pcfg.trimStartPct, 0.0f, 90.0f) / 100.0f : 0.0f;
-	const float last = pcfg.trimEnabled ? maxFrame * ClampF(pcfg.trimEndPct, 10.0f, 100.0f) / 100.0f : maxFrame;
+	float last = pcfg.trimEnabled ? maxFrame * ClampF(pcfg.trimEndPct, 10.0f, 100.0f) / 100.0f : maxFrame;
+	if(!pcfg.trimEnabled && m_phase == kPhaseStart && maxFrame > 12.0f)
+		last = maxFrame * 0.60f;
 	const float span = (last - first) > 1.0f ? (last - first) : maxFrame;
 
 	if(m_curFrame < first) m_curFrame = first;

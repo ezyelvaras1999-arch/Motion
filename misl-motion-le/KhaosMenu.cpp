@@ -394,7 +394,7 @@ void PollMenuKeyboard()
 	for(unsigned i=0;i<sizeof(keys)/sizeof(keys[0]);++i) {
 		const int key=keys[i]; const bool down=(GetAsyncKeyState(key)&0x8000)!=0;
 		if(down && !g_polledKeys[key]) {
-			if(key==VK_ESCAPE) { InterlockedExchange(&g_open,0); _MESSAGE("KHA-OS menu: closed by polled Escape"); }
+			if(key==VK_ESCAPE) { InterlockedExchange(&g_open,0); g_mouseCapturedByUi=false; g_dragging=false; g_resizing=false; g_trimDragging=-1; g_savedFlash=false; _MESSAGE("KHA-OS menu: closed by polled Escape"); }
 			else if(key==VK_F5) { MislMotionSaveSettings(); g_savedFlash=true; }
 			else if(key==VK_TAB) { if(g_tab==0) g_editFocus=(g_editFocus+1)%4; else g_tab=0; }
 			else if(g_tab==1) {
@@ -444,6 +444,7 @@ void KhaosMenuToggle()
 	UiLock lock;
 	LONG old;
 	do { old=InterlockedCompareExchange(&g_open,0,0); } while(InterlockedCompareExchange(&g_open,old?0:1,old)!=old);
+	if(old) { g_mouseCapturedByUi=false; g_dragging=false; g_resizing=false; g_trimDragging=-1; g_savedFlash=false; }
 	_MESSAGE("KHA-OS menu: toggle callback -> %s (hosted=%d)",old?"closed":"opened",InterlockedCompareExchange(&g_hosted,0,0));
 }
 bool KhaosMenuOpen() { return InterlockedCompareExchange(&g_open,0,0)!=0; }
@@ -657,7 +658,7 @@ extern "C" __declspec(dllexport) bool KHAOS_ProcessWndProc(void *hwnd,unsigned i
 
 	// Title bar & Monitor button
 	if(my<y+42) {
-		if(mx>=x+pw-44) { InterlockedExchange(&g_open,0); _MESSAGE("KHA-OS menu: closed by window button"); return true; }
+		if(mx>=x+pw-44) { InterlockedExchange(&g_open,0); g_mouseCapturedByUi=false; g_dragging=false; g_resizing=false; g_trimDragging=-1; g_savedFlash=false; _MESSAGE("KHA-OS menu: closed by window button"); return true; }
 		if(mx>=x+pw-180 && mx<=x+pw-44) { const bool next=!InterlockedCompareExchange(&g_monitorOpen,0,0); SetMonitorOpen(next); _MESSAGE("MISL independent monitor: %s",next?"opened":"closed"); return true; }
 		g_dragging=true; g_resizing=false; g_dragDX=mx-x; g_dragDY=my-y; return true;
 	}

@@ -323,9 +323,9 @@ namespace
 		float q[4];
 		QSlerp(qn, p + 3, w, q);
 
-		if(bone == 4)
+		if(bone == 4 || bone == 5)
 		{
-			// Vanilla forward-facing lock: strip clip Z-yaw twist from NPC COM [COM ] and keep native Z-yaw
+			// Vanilla forward-facing lock: strip clip Z-yaw twist from NPC COM [COM ] and NPC Pelvis [Pelv]
 			// so strafe/diagonal clips keep the body facing forward instead of turning like TDM.
 			auto extractYawZ = [](const float * quat, float * outQt) {
 				const float len = sqrtf(quat[2] * quat[2] + quat[3] * quat[3]);
@@ -340,6 +340,10 @@ namespace
 			QMul(qtNative, qSwing, qLocked);
 			const float ln = sqrtf(qLocked[0]*qLocked[0] + qLocked[1]*qLocked[1] + qLocked[2]*qLocked[2] + qLocked[3]*qLocked[3]);
 			if(ln > 1e-6f) { q[0]=qLocked[0]/ln; q[1]=qLocked[1]/ln; q[2]=qLocked[2]/ln; q[3]=qLocked[3]/ln; }
+		}
+
+		if(bone == 4)
+		{
 
 			// NPC COM [COM ]: keep X/Y centered over Havok capsule (tiny hip sway only) and clamp Z bobbing
 			// so root-motion offsets in MISL clips never pull the character off-center or into the ground.

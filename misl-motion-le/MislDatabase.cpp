@@ -702,6 +702,8 @@ int MislDatabase::FindFallbackClip(MislGait gait, MislClipKind kind, int dir8) c
 		if(ContainsCI(c.id, "box")) sc -= 500;
 		if(ContainsCI(c.id, "_loop")) sc += 400;
 		if(ContainsCI(c.id, "_lfoot")) sc += 10;
+		if(dir8 == kDirL && (ContainsCI(c.id, "_ll_") || EndsWithCI(c.id, "_ll"))) sc += 300;
+		if(dir8 == kDirR && (ContainsCI(c.id, "_rr_") || EndsWithCI(c.id, "_rr"))) sc += 300;
 		if(ContainsCI(c.id, "_20") || ContainsCI(c.id, "_45") || ContainsCI(c.id, "_90")) sc -= 150;
 		if(EndsWithCI(c.id, "_f") || EndsWithCI(c.id, "_fl") || EndsWithCI(c.id, "_fr") ||
 		   EndsWithCI(c.id, "_l") || EndsWithCI(c.id, "_r") || EndsWithCI(c.id, "_ll") || EndsWithCI(c.id, "_rr") ||
