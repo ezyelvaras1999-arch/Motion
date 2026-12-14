@@ -325,6 +325,22 @@ namespace
 
 		if(bone == 4)
 		{
+			// Vanilla forward-facing lock: strip clip Z-yaw twist from NPC COM [COM ] and keep native Z-yaw
+			// so strafe/diagonal clips keep the body facing forward instead of turning like TDM.
+			auto extractYawZ = [](const float * quat, float * outQt) {
+				const float len = sqrtf(quat[2] * quat[2] + quat[3] * quat[3]);
+				if(len > 1e-5f) { outQt[0] = 0.0f; outQt[1] = 0.0f; outQt[2] = quat[2] / len; outQt[3] = quat[3] / len; }
+				else { outQt[0] = 0.0f; outQt[1] = 0.0f; outQt[2] = 0.0f; outQt[3] = 1.0f; }
+			};
+			float qtClip[4], qtNative[4], qtClipConj[4], qSwing[4], qLocked[4];
+			extractYawZ(q, qtClip);
+			extractYawZ(qn, qtNative);
+			qtClipConj[0] = -qtClip[0]; qtClipConj[1] = -qtClip[1]; qtClipConj[2] = -qtClip[2]; qtClipConj[3] = qtClip[3];
+			QMul(qtClipConj, q, qSwing);
+			QMul(qtNative, qSwing, qLocked);
+			const float ln = sqrtf(qLocked[0]*qLocked[0] + qLocked[1]*qLocked[1] + qLocked[2]*qLocked[2] + qLocked[3]*qLocked[3]);
+			if(ln > 1e-6f) { q[0]=qLocked[0]/ln; q[1]=qLocked[1]/ln; q[2]=qLocked[2]/ln; q[3]=qLocked[3]/ln; }
+
 			// NPC COM [COM ]: keep X/Y centered over Havok capsule (tiny hip sway only) and clamp Z bobbing
 			// so root-motion offsets in MISL clips never pull the character off-center or into the ground.
 			const float * r4 = g_rest + 4 * 10;

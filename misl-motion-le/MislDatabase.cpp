@@ -651,17 +651,7 @@ bool MislDatabase::Load(const char * mislPath, char * error, size_t errorCap)
 
 		CloseHandle(file);
 		m_loaded = true;
-		for(size_t ci = 0; ci < m_clips.size(); ++ci)
-	{
-		const MislClipInfo & cl = m_clips[ci];
-		if(cl.gait == kGaitRun || cl.gait == kGaitSprint || cl.gait == kGaitWalk || cl.gait == kGaitTransition)
-		{
-			_MESSAGE("MISL CLIP [%u]: id=%s gait=%d kind=%d dir8=%d loop=%d frames=%u turn=%.2f",
-				(unsigned)ci, cl.id.c_str(), (int)cl.gait, (int)cl.kind, cl.dir8, cl.loop ? 1 : 0, cl.frameCount, cl.turnRadians);
-		}
-	}
-
-	_MESSAGE("MislDatabase: loaded %u ground clips (%u samples, %.2f Hz, feat=%s, norm=%s, mem=%.1f MB)",
+		_MESSAGE("MislDatabase: loaded %u ground clips (%u samples, %.2f Hz, feat=%s, norm=%s, mem=%.1f MB)",
 			(unsigned)m_clips.size(), m_sampleCount, m_sampleRate,
 			m_hasFeatures ? "yes" : "no", m_hasNorm ? "yes" : "no",
 			(double)(m_outq.size() + m_outt.size() * 4 + m_auxq.size() + m_featNorm.size() * 4 + m_featRaw.size() * 4) / (1024.0 * 1024.0));
