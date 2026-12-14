@@ -564,23 +564,24 @@ void MislMotionTick()
 		return;
 	}
 
-	// 4. Determine active group settings for speed multiplier & trim
-	int groupIdx = kMislIdle;
-	if(phys.desiredGait == kGaitWalk) groupIdx = kMislWalk;
-	else if(phys.desiredGait == kGaitRun) groupIdx = kMislRun;
-	else if(phys.desiredGait == kGaitSprint) groupIdx = kMislSprint;
-
+	// 4. Populate per-group, per-phase speed multipliers & trims (Start/Loop/Stop/Transition)
 	MotionMatcherParams matchParams = {};
 	matchParams.motionMatchingEnabled = settings.motionMatchingEnabled;
 	matchParams.speedMatchingEnabled = settings.speedMatchingEnabled;
 	matchParams.searchHz = settings.searchHz;
 	matchParams.rateMin = settings.rateMin;
 	matchParams.rateMax = settings.rateMax;
-	matchParams.userSpeedMult = settings.speed[groupIdx][kMislLoop];
-	matchParams.trimEnabled = settings.clipRange[groupIdx][kMislLoop].enabled;
-	matchParams.trimStartPct = settings.clipRange[groupIdx][kMislLoop].startPercent;
-	matchParams.trimEndPct = settings.clipRange[groupIdx][kMislLoop].endPercent;
-	for(int g = 0; g < kMislGroupCount; ++g) matchParams.groupEnabled[g] = settings.enabled[g];
+	for(int g = 0; g < kMislGroupCount; ++g)
+	{
+		matchParams.groupEnabled[g] = settings.enabled[g];
+		for(int p = 0; p < kMislPhaseCount; ++p)
+		{
+			matchParams.phaseConfig[g][p].speedMult = settings.speed[g][p];
+			matchParams.phaseConfig[g][p].trimEnabled = settings.clipRange[g][p].enabled;
+			matchParams.phaseConfig[g][p].trimStartPct = settings.clipRange[g][p].startPercent;
+			matchParams.phaseConfig[g][p].trimEndPct = settings.clipRange[g][p].endPercent;
+		}
+	}
 
 	// 5. Run Motion Matcher
 	MotionMatchResult match = g_matcher.Tick(g_db, phys, matchParams, dt);

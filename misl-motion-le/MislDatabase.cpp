@@ -689,7 +689,8 @@ int MislDatabase::FindFallbackClip(MislGait gait, MislClipKind kind, int dir8) c
 	for(size_t i = 0; i < m_clips.size(); ++i)
 	{
 		const MislClipInfo & c = m_clips[i];
-		if(!c.searchable || c.gait != gait || c.kind != kind) continue;
+		if(c.gait != gait || c.kind != kind) continue;
+		if(kind != kKindStop && !c.searchable) continue;
 		int sc = 0;
 		if(c.dir8 == dir8) sc += 1000;
 		else if(c.dir8 == kDirF) sc += 100;
@@ -698,12 +699,42 @@ int MislDatabase::FindFallbackClip(MislGait gait, MislClipKind kind, int dir8) c
 		if(ContainsCI(c.id, "relaxed")) sc -= 20;
 		if(ContainsCI(c.id, "slope")) sc -= 50;
 		if(ContainsCI(c.id, "_arc") || ContainsCI(c.id, "arc_") || ContainsCI(c.id, "pivot") || ContainsCI(c.id, "turn")) sc -= 2000;
+		if(ContainsCI(c.id, "box")) sc -= 500;
 		if(ContainsCI(c.id, "_loop")) sc += 400;
+		if(ContainsCI(c.id, "_lfoot")) sc += 10;
 		if(ContainsCI(c.id, "_20") || ContainsCI(c.id, "_45") || ContainsCI(c.id, "_90")) sc -= 150;
 		if(EndsWithCI(c.id, "_f") || EndsWithCI(c.id, "_fl") || EndsWithCI(c.id, "_fr") ||
 		   EndsWithCI(c.id, "_l") || EndsWithCI(c.id, "_r") || EndsWithCI(c.id, "_ll") || EndsWithCI(c.id, "_rr") ||
 		   EndsWithCI(c.id, "_b") || EndsWithCI(c.id, "_bl") || EndsWithCI(c.id, "_br")) sc += 250;
 		if(c.loop) sc += 30;
+		if(sc > bestScore) { bestScore = sc; bestIdx = (int)i; }
+	}
+	return bestIdx;
+}
+
+int MislDatabase::FindTransitionClip(MislGait fromGait, MislGait toGait) const
+{
+	const char * token = NULL;
+	if(fromGait == kGaitWalk && toGait == kGaitRun) token = "walk_to_run";
+	else if(fromGait == kGaitRun && toGait == kGaitSprint) token = "run_to_sprint";
+	else if(fromGait == kGaitSprint && toGait == kGaitRun) token = "sprint_to_run";
+	else if(fromGait == kGaitRun && toGait == kGaitWalk) token = "run_to_walk";
+	else if(fromGait == kGaitWalk && toGait == kGaitSprint) token = "walk_to_sprint";
+	else if(fromGait == kGaitSprint && toGait == kGaitWalk) token = "sprint_to_walk";
+	if(!token) return -1;
+
+	int bestIdx = -1;
+	int bestScore = -9999;
+	for(size_t i = 0; i < m_clips.size(); ++i)
+	{
+		const MislClipInfo & c = m_clips[i];
+		if(!c.searchable || c.kind != kKindTransition) continue;
+		if(!ContainsCI(c.id, token)) continue;
+		int sc = 0;
+		if(c.terrain == kTerrainLevel) sc += 50;
+		if(ContainsCI(c.id, "neutral")) sc += 100;
+		if(ContainsCI(c.id, "relaxed")) sc -= 20;
+		if(ContainsCI(c.id, "_lfoot")) sc += 10;
 		if(sc > bestScore) { bestScore = sc; bestIdx = (int)i; }
 	}
 	return bestIdx;

@@ -24,6 +24,22 @@ namespace
 		if(ang >= -157.5f && ang < -112.5f) return kDirBL;
 		return kDirB;
 	}
+
+	int GroupIndexForGait(MislGait g)
+	{
+		if(g == kGaitWalk) return 1;
+		if(g == kGaitRun) return 2;
+		if(g == kGaitSprint) return 3;
+		return 0;
+	}
+
+	int PhaseIndexForClipKind(MislClipKind k)
+	{
+		if(k == kKindStart) return 0;
+		if(k == kKindStop) return 2;
+		if(k == kKindTransition) return 3;
+		return 1; // Loop
+	}
 }
 
 MotionMatcher::MotionMatcher()
@@ -36,8 +52,12 @@ void MotionMatcher::Reset()
 	m_curClip = -1;
 	m_curFrame = 0.0f;
 	m_searchTimer = 0.0f;
+	m_phase = kPhaseNone;
+	m_activeGait = kGaitIdle;
+	m_stopGait = kGaitIdle;
 	m_lastGait = kGaitIdle;
 	m_lastDir8 = kDirF;
+	m_clipFinished = false;
 	m_lastScore = 0.0f;
 	m_lastQueryMs = 0.0f;
 	m_trajUnitScale = 1.0f;
@@ -48,8 +68,6 @@ void MotionMatcher::CalibrateUnits(const MislDatabase & db)
 {
 	if(m_unitScaleReady || !db.HasFeatures()) return;
 	const float * sc = db.FeatureScale();
-	// In Skyrim units, 0.4s-0.6s trajectory displacement stddev is ~40..180 units.
-	// In meters, it is ~0.5..2.5 meters.
 	float maxPosScale = 0.0f;
 	for(int i = 0; i < 6; ++i)
 	{
@@ -57,8 +75,6 @@ void MotionMatcher::CalibrateUnits(const MislDatabase & db)
 	}
 	if(maxPosScale > 0.01f && maxPosScale < 5.0f)
 		m_trajUnitScale = 1.0f / 69.99125f; // Skyrim units -> meters
-	else if(maxPosScale > 5.0f && maxPosScale < 300.0f)
-		m_trajUnitScale = 1.0f; // already Skyrim units / cm-like
 	else
 		m_trajUnitScale = 1.0f;
 	m_unitScaleReady = true;
@@ -74,10 +90,6 @@ int MotionMatcher::RunSearch(const MislDatabase & db, const MotionPhysicsState &
 	const float * mean = db.FeatureMean();
 	const float * scale = db.FeatureScale();
 
-	// Build normalized 27-float query vector matching MISL FEAT layout:
-	// [0..5]:  3 future trajectory positions (posX_0, posY_0, posX_1, posY_1, posX_2, posY_2)
-	// [6..11]: 3 future trajectory directions (dirX_0, dirY_0, dirX_1, dirY_1, dirX_2, dirY_2)
-	// [12..26]: pose/velocity continuity from current sample (or 0 if none)
 	float qNorm[MislDatabase::kFeatureDim];
 	const float rawTraj[12] = {
 		physics.trajectory[0].posX * m_trajUnitScale,
@@ -94,9 +106,7 @@ int MotionMatcher::RunSearch(const MislDatabase & db, const MotionPhysicsState &
 		physics.trajectory[2].dirY
 	};
 	for(int idx = 0; idx < 12; ++idx)
-	{
 		qNorm[idx] = (rawTraj[idx] - mean[idx]) * scale[idx];
-	}
 
 	const float * curFeat = NULL;
 	if(m_curClip >= 0)
@@ -113,7 +123,7 @@ int MotionMatcher::RunSearch(const MislDatabase & db, const MotionPhysicsState &
 		qNorm[k] = curFeat ? curFeat[k] : 0.0f;
 
 	const MislGait wantGait = physics.desiredGait;
-	const int wantDir8 = physics.hasInput ? Dir8FromLocal(physics.desiredLocalDirX, physics.desiredLocalDirY) : kDirF;
+	const int wantDir8 = physics.hasInput ? Dir8FromLocal(physics.desiredLocalDirX, physics.desiredLocalDirY) : m_lastDir8;
 	const float wTraj = 1.40f;
 	const float wPose = curFeat ? 0.35f : 0.0f;
 
@@ -127,7 +137,6 @@ int MotionMatcher::RunSearch(const MislDatabase & db, const MotionPhysicsState &
 		const MislClipInfo * clip = db.GetClip(ci);
 		if(!clip || !clip->searchable || clip->frameCount < 2) continue;
 
-		// Gait filtering
 		if(wantGait == kGaitSprint)
 		{
 			if(clip->gait != kGaitSprint && clip->gait != kGaitTransition) continue;
@@ -145,7 +154,6 @@ int MotionMatcher::RunSearch(const MislDatabase & db, const MotionPhysicsState &
 			if(clip->gait != kGaitIdle && clip->kind != kKindStop && clip->kind != kKindTurn) continue;
 		}
 
-		// Clip quality & directional consistency bias
 		float clipBias = 0.0f;
 		if(clip->terrain != physics.terrain) clipBias += 0.40f;
 		if(strstr(clip->id.c_str(), "relaxed") != NULL) clipBias += 0.30f;
@@ -159,9 +167,7 @@ int MotionMatcher::RunSearch(const MislDatabase & db, const MotionPhysicsState &
 			else clipBias += 8.00f;
 		}
 
-		// Don't jump to the very last frame of a non-loop clip
 		const uint32_t searchableFrames = clip->loop ? clip->frameCount : (clip->frameCount > 4 ? clip->frameCount - 4 : clip->frameCount);
-
 		for(uint32_t f = 0; f < searchableFrames; ++f)
 		{
 			const uint32_t s = clip->localStart + f;
@@ -185,8 +191,6 @@ int MotionMatcher::RunSearch(const MislDatabase & db, const MotionPhysicsState &
 			}
 
 			float score = wTraj * trajCost + wPose * poseCost + clipBias;
-
-			// Continuing-clip hysteresis to prevent erratic frame-to-frame switching
 			if((int)ci == m_curClip)
 			{
 				score -= 0.45f;
@@ -218,29 +222,40 @@ MotionMatchResult MotionMatcher::Tick(const MislDatabase & db, const MotionPhysi
 	if(!db.IsLoaded()) { Reset(); return res; }
 	CalibrateUnits(db);
 
+	if(physics.hasInput)
+		m_lastDir8 = Dir8FromLocal(physics.desiredLocalDirX, physics.desiredLocalDirY);
+
 	const MislGait gait = physics.desiredGait;
-	if(gait == kGaitIdle && !physics.hasInput && physics.speedXY < 15.0f)
+
+	// Check if character is completely idle (no input, low speed, and not finishing a Stop clip)
+	if(!physics.hasInput && physics.speedXY < 10.0f && (m_phase != kPhaseStop || m_clipFinished))
 	{
-		// Release smoothly to Skyrim's native idle when standing still
 		m_curClip = -1;
 		m_curFrame = 0.0f;
+		m_phase = kPhaseNone;
+		m_activeGait = kGaitIdle;
+		m_stopGait = kGaitIdle;
 		m_lastGait = kGaitIdle;
+		m_clipFinished = false;
 		return res;
 	}
 
-	const int groupIdx = (gait >= kGaitIdle && gait <= kGaitSprint) ? (int)gait : (int)kGaitRun;
-	if(!params.groupEnabled[groupIdx])
+	const MislGait checkGait = (!physics.hasInput && m_phase == kPhaseStop && m_stopGait != kGaitIdle) ? m_stopGait : gait;
+	const int checkGroupIdx = GroupIndexForGait(checkGait);
+	if(!params.groupEnabled[checkGroupIdx])
 	{
 		m_curClip = -1;
+		m_phase = kPhaseNone;
+		m_clipFinished = false;
 		return res;
 	}
 
 	const bool gaitChanged = (gait != m_lastGait);
 	m_lastGait = gait;
 
-	bool needSearch = (m_curClip < 0) || gaitChanged;
 	m_searchTimer += dt;
 	const float searchInterval = params.searchHz > 0.5f ? (1.0f / params.searchHz) : 0.1f;
+	bool needSearch = (m_curClip < 0) || gaitChanged;
 	if(m_searchTimer >= searchInterval)
 	{
 		m_searchTimer = 0.0f;
@@ -266,6 +281,7 @@ MotionMatchResult MotionMatcher::Tick(const MislDatabase & db, const MotionPhysi
 				{
 					m_curClip = bestClip;
 					m_curFrame = newFrame;
+					m_clipFinished = false;
 					res.discontinuity = true;
 				}
 			}
@@ -273,51 +289,220 @@ MotionMatchResult MotionMatcher::Tick(const MislDatabase & db, const MotionPhysi
 	}
 	else
 	{
-		// Clean 8-direction deterministic selection (Walk / Run / Sprint neutral loops)
-		// Preserve last movement direction during deceleration so releasing W/S never snaps to another direction
-		if(physics.hasInput)
-			m_lastDir8 = Dir8FromLocal(physics.desiredLocalDirX, physics.desiredLocalDirY);
-		const int dir8 = m_lastDir8;
-		const int fb = db.FindFallbackClip(gait, kKindLoop, dir8);
+		// Deterministic 8-direction Start -> Loop -> Transition -> Stop state machine
 		m_lastScore = 0.0f;
 		m_lastQueryMs = 0.0f;
-		if(fb >= 0 && fb != m_curClip)
+
+		if(physics.hasInput)
 		{
-			// Preserve normalized cycle phase when switching direction in the same gait
-			float phase = 0.0f;
-			if(m_curClip >= 0 && !gaitChanged)
+			const MislGait targetGait = (gait == kGaitIdle) ? kGaitRun : gait;
+
+			if(m_phase == kPhaseNone || m_phase == kPhaseStop || m_curClip < 0)
 			{
-				const MislClipInfo * prevC = db.GetClip((uint32_t)m_curClip);
-				if(prevC && prevC->frameCount > 1)
-					phase = ClampF(m_curFrame / (float)(prevC->frameCount - 1), 0.0f, 1.0f);
+				// Idle or interrupting a Stop -> play Start clip first
+				int nextClip = db.FindFallbackClip(targetGait, kKindStart, m_lastDir8);
+				PhaseState nextPhase = kPhaseStart;
+				if(nextClip < 0)
+				{
+					nextClip = db.FindFallbackClip(targetGait, kKindLoop, m_lastDir8);
+					nextPhase = kPhaseLoop;
+				}
+				if(nextClip >= 0)
+				{
+					m_curClip = nextClip;
+					m_curFrame = 0.0f;
+					m_phase = nextPhase;
+					m_activeGait = targetGait;
+					m_clipFinished = false;
+					res.discontinuity = true;
+				}
 			}
-			const MislClipInfo * nextC = db.GetClip((uint32_t)fb);
-			m_curClip = fb;
-			m_curFrame = nextC && nextC->frameCount > 1 ? phase * (float)(nextC->frameCount - 1) : 0.0f;
-			res.discontinuity = true;
+			else if(m_phase == kPhaseStart)
+			{
+				if(m_clipFinished)
+				{
+					// Start finished -> enter Loop
+					const int loopClip = db.FindFallbackClip(targetGait, kKindLoop, m_lastDir8);
+					if(loopClip >= 0)
+					{
+						m_curClip = loopClip;
+						m_curFrame = 0.0f;
+						m_phase = kPhaseLoop;
+						m_activeGait = targetGait;
+						m_clipFinished = false;
+						res.discontinuity = true;
+					}
+				}
+				else if(targetGait != m_activeGait)
+				{
+					// Gait changed mid-Start -> Transition or new Loop
+					int nextClip = db.FindTransitionClip(m_activeGait, targetGait);
+					PhaseState nextPhase = kPhaseTransition;
+					if(nextClip < 0)
+					{
+						nextClip = db.FindFallbackClip(targetGait, kKindLoop, m_lastDir8);
+						nextPhase = kPhaseLoop;
+					}
+					if(nextClip >= 0)
+					{
+						m_curClip = nextClip;
+						m_curFrame = 0.0f;
+						m_phase = nextPhase;
+						m_activeGait = targetGait;
+						m_clipFinished = false;
+						res.discontinuity = true;
+					}
+				}
+				else
+				{
+					// Same gait: if direction changed during Start, switch Start clip preserving progress
+					const int startClip = db.FindFallbackClip(targetGait, kKindStart, m_lastDir8);
+					if(startClip >= 0 && startClip != m_curClip)
+					{
+						const MislClipInfo * prevC = db.GetClip((uint32_t)m_curClip);
+						const MislClipInfo * nextC = db.GetClip((uint32_t)startClip);
+						float phase = (prevC && prevC->frameCount > 1) ? ClampF(m_curFrame / (float)(prevC->frameCount - 1), 0.0f, 1.0f) : 0.0f;
+						m_curClip = startClip;
+						m_curFrame = (nextC && nextC->frameCount > 1) ? phase * (float)(nextC->frameCount - 1) : 0.0f;
+						res.discontinuity = true;
+					}
+				}
+			}
+			else if(m_phase == kPhaseTransition)
+			{
+				if(m_clipFinished)
+				{
+					const int loopClip = db.FindFallbackClip(targetGait, kKindLoop, m_lastDir8);
+					if(loopClip >= 0)
+					{
+						m_curClip = loopClip;
+						m_curFrame = 0.0f;
+						m_phase = kPhaseLoop;
+						m_activeGait = targetGait;
+						m_clipFinished = false;
+						res.discontinuity = true;
+					}
+				}
+			}
+			else // kPhaseLoop
+			{
+				if(targetGait != m_activeGait)
+				{
+					int nextClip = db.FindTransitionClip(m_activeGait, targetGait);
+					PhaseState nextPhase = kPhaseTransition;
+					if(nextClip < 0)
+					{
+						nextClip = db.FindFallbackClip(targetGait, kKindLoop, m_lastDir8);
+						nextPhase = kPhaseLoop;
+					}
+					if(nextClip >= 0)
+					{
+						m_curClip = nextClip;
+						m_curFrame = 0.0f;
+						m_phase = nextPhase;
+						m_activeGait = targetGait;
+						m_clipFinished = false;
+						res.discontinuity = true;
+					}
+				}
+				else
+				{
+					const int loopClip = db.FindFallbackClip(targetGait, kKindLoop, m_lastDir8);
+					if(loopClip >= 0 && loopClip != m_curClip)
+					{
+						float phase = 0.0f;
+						const MislClipInfo * prevC = db.GetClip((uint32_t)m_curClip);
+						if(prevC && prevC->frameCount > 1)
+							phase = ClampF(m_curFrame / (float)(prevC->frameCount - 1), 0.0f, 1.0f);
+						const MislClipInfo * nextC = db.GetClip((uint32_t)loopClip);
+						m_curClip = loopClip;
+						m_curFrame = (nextC && nextC->frameCount > 1) ? phase * (float)(nextC->frameCount - 1) : 0.0f;
+						m_clipFinished = false;
+						res.discontinuity = true;
+					}
+				}
+			}
+		}
+		else
+		{
+			// No input: decelerate with Stop clip in locked m_lastDir8, then release to native idle
+			if(m_phase == kPhaseStart || m_phase == kPhaseLoop || m_phase == kPhaseTransition)
+			{
+				if(physics.speedXY > 20.0f)
+				{
+					const MislGait sg = (m_activeGait != kGaitIdle) ? m_activeGait : gait;
+					const int stopClip = db.FindFallbackClip(sg, kKindStop, m_lastDir8);
+					if(stopClip >= 0)
+					{
+						m_curClip = stopClip;
+						m_curFrame = 0.0f;
+						m_phase = kPhaseStop;
+						m_stopGait = sg;
+						m_clipFinished = false;
+						res.discontinuity = true;
+					}
+					else if(physics.speedXY < 15.0f)
+					{
+						m_curClip = -1;
+						m_phase = kPhaseNone;
+						return res;
+					}
+				}
+				else
+				{
+					m_curClip = -1;
+					m_phase = kPhaseNone;
+					m_activeGait = kGaitIdle;
+					m_clipFinished = false;
+					return res;
+				}
+			}
+			else if(m_phase == kPhaseStop)
+			{
+				if(m_clipFinished || physics.speedXY < 10.0f)
+				{
+					m_curClip = -1;
+					m_curFrame = 0.0f;
+					m_phase = kPhaseNone;
+					m_activeGait = kGaitIdle;
+					m_stopGait = kGaitIdle;
+					m_clipFinished = false;
+					return res;
+				}
+			}
 		}
 	}
 
 	if(m_curClip < 0) return res;
 	const MislClipInfo * clip = db.GetClip((uint32_t)m_curClip);
-	if(!clip || clip->frameCount < 2) { m_curClip = -1; return res; }
+	if(!clip || clip->frameCount < 2) { m_curClip = -1; m_phase = kPhaseNone; return res; }
 
-	// Compute dynamic playback rate (Speed Matching)
+	// Per-group, per-phase speed & trim lookup
+	MislGait cfgGait = clip->gait;
+	if(cfgGait == kGaitTransition) cfgGait = (m_activeGait != kGaitIdle) ? m_activeGait : gait;
+	const int grpIdx = GroupIndexForGait(cfgGait);
+	const int phIdx = PhaseIndexForClipKind(clip->kind);
+	const MotionPhaseConfig & pcfg = params.phaseConfig[grpIdx][phIdx];
+
+	// Compute dynamic playback rate (Speed Matching on loops + per-phase user multiplier)
 	float pbRate = 1.0f;
 	if(params.speedMatchingEnabled && clip->kind == kKindLoop && clip->clipSpeed > 25.0f && physics.speedXY > 40.0f)
 	{
 		pbRate = ClampF(physics.speedXY / clip->clipSpeed, params.rateMin, params.rateMax);
 	}
-	pbRate *= ClampF(params.userSpeedMult, 0.25f, 2.5f);
+	pbRate *= ClampF(pcfg.speedMult, 0.25f, 2.5f);
 
 	// Advance frame cursor
 	const float maxFrame = (float)(clip->frameCount - 1);
-	const float first = params.trimEnabled ? maxFrame * ClampF(params.trimStartPct, 0.0f, 90.0f) / 100.0f : 0.0f;
-	const float last = params.trimEnabled ? maxFrame * ClampF(params.trimEndPct, 10.0f, 100.0f) / 100.0f : maxFrame;
+	const float first = pcfg.trimEnabled ? maxFrame * ClampF(pcfg.trimStartPct, 0.0f, 90.0f) / 100.0f : 0.0f;
+	const float last = pcfg.trimEnabled ? maxFrame * ClampF(pcfg.trimEndPct, 10.0f, 100.0f) / 100.0f : maxFrame;
 	const float span = (last - first) > 1.0f ? (last - first) : maxFrame;
 
+	if(m_curFrame < first) m_curFrame = first;
 	m_curFrame += dt * clip->sampleRate * pbRate;
-	if(clip->loop)
+
+	const bool shouldLoop = clip->loop && (m_phase == kPhaseLoop || params.motionMatchingEnabled);
+	if(shouldLoop)
 	{
 		if(m_curFrame >= last || m_curFrame < first)
 		{
@@ -329,14 +514,14 @@ MotionMatchResult MotionMatcher::Tick(const MislDatabase & db, const MotionPhysi
 	{
 		if(m_curFrame >= last)
 		{
-			// Non-loop clip finished (e.g. start/transition) -> force immediate re-search into loop
 			m_curFrame = last;
+			m_clipFinished = true;
 			m_searchTimer = 10.0f;
 		}
 	}
 
 	const uint32_t fA = (uint32_t)m_curFrame;
-	const uint32_t fB = (fA + 1 < clip->frameCount) ? (fA + 1) : (clip->loop ? (uint32_t)first : fA);
+	const uint32_t fB = (fA + 1 < clip->frameCount) ? (fA + 1) : (shouldLoop ? (uint32_t)first : fA);
 	const float alpha = ClampF(m_curFrame - (float)fA, 0.0f, 1.0f);
 
 	res.active = true;

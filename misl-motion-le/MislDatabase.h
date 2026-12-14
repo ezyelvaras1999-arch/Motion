@@ -90,6 +90,7 @@ public:
 	const std::vector<MislClipInfo> & Clips() const { return m_clips; }
 	const MislClipInfo * GetClip(uint32_t clipIndex) const;
 	int FindFallbackClip(MislGait gait, MislClipKind kind, int dir8) const;
+	int FindTransitionClip(MislGait fromGait, MislGait toGait) const;
 
 	// Normalized 27-float feature vector for a local sample index.
 	const float * NormalizedFeature(uint32_t localSample) const;

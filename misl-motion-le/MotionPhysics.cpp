@@ -46,6 +46,8 @@ namespace
 
 	void ReadInputDir(UInt32 flags, float & outX, float & outY, bool & outHasInput)
 	{
+		static DWORD s_lastKeyInputMs = 0;
+		const DWORD nowMs = GetTickCount();
 		const bool keyW = (GetAsyncKeyState('W') & 0x8000) != 0;
 		const bool keyS = (GetAsyncKeyState('S') & 0x8000) != 0;
 		const bool keyA = (GetAsyncKeyState('A') & 0x8000) != 0;
@@ -54,12 +56,13 @@ namespace
 		float x = 0.0f, y = 0.0f;
 		if(keyW || keyS || keyA || keyD)
 		{
+			s_lastKeyInputMs = nowMs;
 			if(keyW && !keyS) y += 1.0f;
 			else if(keyS && !keyW) y -= 1.0f;
 			if(keyD && !keyA) x += 1.0f;
 			else if(keyA && !keyD) x -= 1.0f;
 		}
-		else
+		else if(s_lastKeyInputMs == 0 || (nowMs - s_lastKeyInputMs) >= 1500)
 		{
 			const bool f = (flags & Engine::kFlag1_MovingForward) != 0;
 			const bool b = (flags & Engine::kFlag1_MovingBack) != 0;
