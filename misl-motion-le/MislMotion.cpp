@@ -550,6 +550,28 @@ void MislMotionTick()
 	g_physics.Update(dt, physParams, allowPose);
 	const MotionPhysicsState & phys = g_physics.State();
 
+	// Treat sheathed ("normal") movement like unsheathed combat strafing:
+	// keep player yaw aligned to the 3rd-person camera yaw so A/D/S strafe forward-facing instead of turning 90/180 deg.
+	if(allowPose && phys.hasInput && !Engine::AutoMove() && player && Engine::ActorIsBuilt(player))
+	{
+		void * camState = Engine::CameraState();
+		if(camState && Engine::CameraStateID(camState) == Engine::kCameraState_ThirdPerson &&
+			Engine::Readable(camState, Engine::ThirdPerson::kFreeRotation + 8))
+		{
+			float * freeRot = (float *)((UInt8 *)camState + Engine::ThirdPerson::kFreeRotation);
+			if(freeRot[0] == freeRot[0] && fabsf(freeRot[0]) > 1e-4f && fabsf(freeRot[0]) < 6.3f)
+			{
+				constexpr float kTwoPi = 6.28318530718f;
+				NiPoint3 & rot = Engine::Rotation((TESObjectREFR *)player);
+				float camYaw = rot.z + freeRot[0];
+				while(camYaw < 0.0f) camYaw += kTwoPi;
+				while(camYaw >= kTwoPi) camYaw -= kTwoPi;
+				rot.z = camYaw;
+				freeRot[0] = 0.0f;
+			}
+		}
+	}
+
 	if(!allowPose)
 	{
 		if(g_wasActive)
