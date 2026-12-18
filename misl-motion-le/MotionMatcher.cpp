@@ -501,7 +501,8 @@ MotionMatchResult MotionMatcher::Tick(const MislDatabase & db, const MotionPhysi
 	const float span = (last - first) > 1.0f ? (last - first) : maxFrame;
 
 	if(m_curFrame < first) m_curFrame = first;
-	m_curFrame += dt * clip->sampleRate * pbRate;
+	const float stepDt = dt > 0.05f ? 0.05f : dt;
+	m_curFrame += stepDt * clip->sampleRate * pbRate;
 
 	const bool shouldLoop = clip->loop && (m_phase == kPhaseLoop || params.motionMatchingEnabled);
 	if(shouldLoop)
@@ -510,6 +511,8 @@ MotionMatchResult MotionMatcher::Tick(const MislDatabase & db, const MotionPhysi
 		{
 			m_curFrame = first + fmodf(m_curFrame - first, span);
 			if(m_curFrame < first) m_curFrame += span;
+			// Smooth any end-to-start loop seam with inertialization instead of hard snapping
+			res.discontinuity = true;
 		}
 	}
 	else

@@ -568,8 +568,7 @@ void MislMotionTick()
 			bool * freeRotEnabled = (bool *)((UInt8 *)camState + Engine::ThirdPerson::kFreeRotationEnabled);
 			float * freeRot = (float *)((UInt8 *)camState + Engine::ThirdPerson::kFreeRotation);
 
-			if(*tpsFlags & Engine::ThirdPerson::kFlag_FreeRotation)
-				*tpsFlags &= ~Engine::ThirdPerson::kFlag_FreeRotation;
+			// Do NOT touch camState+0x7C: runtime log showed FLT_MAX (0x7F7FFFFF) there on this build.
 			if(*freeRotEnabled)
 				*freeRotEnabled = false;
 

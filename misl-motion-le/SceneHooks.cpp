@@ -385,23 +385,16 @@ namespace
 				if(n > 1e-6f) { q[0]=qCombined[0]/n; q[1]=qCombined[1]/n; q[2]=qCombined[2]/n; q[3]=qCombined[3]/n; }
 			}
 		}
-		else if((bone == 7 || bone == 10) && g_footCompression > 0.01f)
+		else if((bone == 8 || bone == 11) && fabsf(g_anklePitchBias) > 0.03f)
 		{
-			// Subtle knee bend loading during push-off, braking and steep slopes (L/R Calf)
-			float qKnee[4];
-			EulerYXZToQuat(g_footCompression * 0.14f * w, 0.0f, 0.0f, qKnee);
-			float qCombined[4];
-			QMul(q, qKnee, qCombined);
-			const float n = sqrtf(qCombined[0]*qCombined[0] + qCombined[1]*qCombined[1] + qCombined[2]*qCombined[2] + qCombined[3]*qCombined[3]);
-			if(n > 1e-6f) { q[0]=qCombined[0]/n; q[1]=qCombined[1]/n; q[2]=qCombined[2]/n; q[3]=qCombined[3]/n; }
-		}
-		else if((bone == 8 || bone == 11) && fabsf(g_anklePitchBias) > 1e-4f)
-		{
-			// Ground/impulse ankle pitch bias so heels/toes meet the ground (L/R Foot)
+			// Gentle parent-space ankle pitch only for real slope/plant (avoids local-frame leg twist)
+			float ap = g_anklePitchBias * 0.35f;
+			if(ap > 0.08f) ap = 0.08f;
+			if(ap < -0.08f) ap = -0.08f;
 			float qAnkle[4];
-			EulerYXZToQuat(-g_anklePitchBias * w, 0.0f, 0.0f, qAnkle);
+			EulerYXZToQuat(-ap * w, 0.0f, 0.0f, qAnkle);
 			float qCombined[4];
-			QMul(q, qAnkle, qCombined);
+			QMul(qAnkle, q, qCombined);
 			const float n = sqrtf(qCombined[0]*qCombined[0] + qCombined[1]*qCombined[1] + qCombined[2]*qCombined[2] + qCombined[3]*qCombined[3]);
 			if(n > 1e-6f) { q[0]=qCombined[0]/n; q[1]=qCombined[1]/n; q[2]=qCombined[2]/n; q[3]=qCombined[3]/n; }
 		}
