@@ -499,8 +499,11 @@ namespace Engine
 			kCurrentZoomOffset	= 0x58,
 			kTargetYaw			= 0x5C,
 			kCurrentYaw			= 0x60,
+			kFlags				= 0x7C,		// bit 0x20 = FreeRotation enabled (verified LE 1.9.32)
 			kFreeRotation		= 0xAC,		// NiPoint2
+			kFreeRotationEnabled	= 0xB4,		// bool
 			kStateNotActive		= 0xB5,
+			kFlag_FreeRotation	= 0x20,
 		};
 	}
 

@@ -111,6 +111,11 @@ void MotionPhysics::Reset()
 	m_smoothedYawRate = 0.0f;
 	m_bodyYawOffset = 0.0f;
 	m_bodyYawVel = 0.0f;
+	m_comDrop = 0.0f;
+	m_comDropVel = 0.0f;
+	m_anklePitchBias = 0.0f;
+	m_footCompression = 0.0f;
+	m_groundSpeedRatio = 0.0f;
 	memset(&m_state, 0, sizeof(m_state));
 	m_state.desiredGait = kGaitIdle;
 	m_state.terrain = kTerrainLevel;
@@ -349,6 +354,45 @@ void MotionPhysics::Update(float dt, const MotionPhysicsParams & params, bool el
 	if(fabsf(m_bodyYawOffset - prevBodyYaw) > maxStep && maxStep > 1e-5f)
 		m_bodyYawOffset = prevBodyYaw + (m_bodyYawOffset > prevBodyYaw ? maxStep : -maxStep);
 
+	// Ground contact, weight & impulse physics (always active when eligible)
+	const float speedRatio = ClampF(speedXY / 350.0f, 0.0f, 1.6f);
+	m_groundSpeedRatio = ExpSmooth(m_groundSpeedRatio, eligible ? speedRatio : 0.0f, 0.08f, dt);
+
+	float targetComDrop = 0.0f;
+	float targetAnkleBias = 0.0f;
+	float targetCompression = 0.0f;
+	if(eligible)
+	{
+		const float accelMag = sqrtf(m_smoothedAccel[0] * m_smoothedAccel[0] + m_smoothedAccel[1] * m_smoothedAccel[1]);
+		// Push-off dip on acceleration and stronger settle dip on hard braking
+		const float pushLoad = ClampF(m_smoothedAccel[1] / 600.0f, 0.0f, 1.0f);
+		const float brakeLoad = ClampF(-m_smoothedAccel[1] / 520.0f, 0.0f, 1.0f);
+		const float lateralLoad = ClampF(fabsf(m_smoothedAccel[0]) / 650.0f, 0.0f, 1.0f);
+		const float slopeAbsRad = fabsf(m_smoothedSlope) * kDeg2Rad;
+
+		// Lower center of gravity slightly with speed, slopes, acceleration push and braking
+		targetComDrop = -1.2f * ClampF(m_groundSpeedRatio - 0.15f, 0.0f, 1.2f)
+		                - 1.8f * pushLoad
+		                - 2.6f * brakeLoad
+		                - 1.1f * lateralLoad
+		                - 1.8f * ClampF(slopeAbsRad, 0.0f, 0.55f);
+		targetComDrop = ClampF(targetComDrop, -5.2f, 0.5f);
+
+		// Ankle pitch: dorsiflex going uphill / braking (heel plant), plantarflex pushing off / downhill
+		targetAnkleBias = ClampF(m_smoothedSlope * kDeg2Rad * 0.45f, -0.22f, 0.22f)
+		                + brakeLoad * 0.12f
+		                - pushLoad * 0.10f;
+		targetAnkleBias = ClampF(targetAnkleBias, -0.26f, 0.26f);
+
+		// Knee/ankle loading factor during impulse changes (start, stop, sharp cut)
+		targetCompression = ClampF(accelMag / 550.0f, 0.0f, 1.0f) * 0.75f
+		                  + ClampF(slopeAbsRad * 0.9f, 0.0f, 0.35f);
+		targetCompression = ClampF(targetCompression, 0.0f, 1.0f);
+	}
+	SpringDamperExact(m_comDrop, m_comDropVel, targetComDrop, 0.09f, dt);
+	m_anklePitchBias = ExpSmooth(m_anklePitchBias, targetAnkleBias, 0.07f, dt);
+	m_footCompression = ExpSmooth(m_footCompression, targetCompression, 0.06f, dt);
+
 	// Fill output state
 	m_state.pos[0] = pos.x; m_state.pos[1] = pos.y; m_state.pos[2] = pos.z;
 	m_state.worldVel[0] = m_smoothedVel[0];
@@ -370,5 +414,9 @@ void MotionPhysics::Update(float dt, const MotionPhysicsParams & params, bool el
 	m_state.leanPitch = m_smoothedLeanPitch;
 	m_state.leanRoll = m_smoothedLeanRoll;
 	m_state.bodyYawOffset = m_bodyYawOffset;
+	m_state.comDrop = m_comDrop;
+	m_state.anklePitchBias = m_anklePitchBias;
+	m_state.footCompression = m_footCompression;
+	m_state.groundSpeedRatio = m_groundSpeedRatio;
 	(void)desiredVelX; (void)desiredVelY;
 }

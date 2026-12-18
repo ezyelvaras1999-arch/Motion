@@ -550,25 +550,47 @@ void MislMotionTick()
 	g_physics.Update(dt, physParams, allowPose);
 	const MotionPhysicsState & phys = g_physics.State();
 
-	// Treat sheathed ("normal") movement like unsheathed combat strafing:
-	// keep player yaw aligned to the 3rd-person camera yaw so A/D/S strafe forward-facing instead of turning 90/180 deg.
+	// Treat sheathed ("normal") movement like unsheathed combat strafing using verified LE 1.9.32 offsets:
+	// clear ThirdPersonState flags bit 0x20 (+0x7C), set FreeRotationEnabled bool (+0xB4) = false,
+	// transfer any FreeRotation X (+0xAC) into Actor::rot.z (+0x30) and zero FreeRotation X.
+	float diagRotZ = 0.0f, diagFreeRotX = 0.0f;
+	UInt32 diagTpsFlags = 0;
+	int diagTpsFree = -1;
+	if(player && Engine::ActorIsBuilt(player))
+		diagRotZ = Engine::Rotation((TESObjectREFR *)player).z;
 	if(allowPose && phys.hasInput && !Engine::AutoMove() && player && Engine::ActorIsBuilt(player))
 	{
 		void * camState = Engine::CameraState();
 		if(camState && Engine::CameraStateID(camState) == Engine::kCameraState_ThirdPerson &&
-			Engine::Readable(camState, Engine::ThirdPerson::kFreeRotation + 8))
+			Engine::Readable(camState, Engine::ThirdPerson::kFreeRotationEnabled + 1))
 		{
+			UInt32 * tpsFlags = (UInt32 *)((UInt8 *)camState + Engine::ThirdPerson::kFlags);
+			bool * freeRotEnabled = (bool *)((UInt8 *)camState + Engine::ThirdPerson::kFreeRotationEnabled);
 			float * freeRot = (float *)((UInt8 *)camState + Engine::ThirdPerson::kFreeRotation);
-			if(freeRot[0] == freeRot[0] && fabsf(freeRot[0]) > 1e-4f && fabsf(freeRot[0]) < 6.3f)
+
+			if(*tpsFlags & Engine::ThirdPerson::kFlag_FreeRotation)
+				*tpsFlags &= ~Engine::ThirdPerson::kFlag_FreeRotation;
+			if(*freeRotEnabled)
+				*freeRotEnabled = false;
+
+			diagFreeRotX = freeRot[0];
+			if(freeRot[0] == freeRot[0] && fabsf(freeRot[0]) > 1e-4f && fabsf(freeRot[0]) < 12.6f)
 			{
+				constexpr float kPi = 3.14159265359f;
 				constexpr float kTwoPi = 6.28318530718f;
+				float delta = freeRot[0];
+				while(delta > kPi) delta -= kTwoPi;
+				while(delta < -kPi) delta += kTwoPi;
 				NiPoint3 & rot = Engine::Rotation((TESObjectREFR *)player);
-				float camYaw = rot.z + freeRot[0];
+				float camYaw = rot.z + delta;
 				while(camYaw < 0.0f) camYaw += kTwoPi;
 				while(camYaw >= kTwoPi) camYaw -= kTwoPi;
 				rot.z = camYaw;
 				freeRot[0] = 0.0f;
+				diagRotZ = camYaw;
 			}
+			diagTpsFlags = *tpsFlags;
+			diagTpsFree = *freeRotEnabled ? 1 : 0;
 		}
 	}
 
@@ -578,6 +600,7 @@ void MislMotionTick()
 		{
 			SceneHooksSetPose(false, NULL, 0, settings.blendHalfLife, false);
 			SceneHooksSetBodyPhysics(0.0f, 0.0f, 0.0f);
+			SceneHooksSetFootPhysics(0.0f, 0.0f, 0.0f, 0.0f);
 			g_matcher.Reset();
 			g_wasActive = false;
 		}
@@ -614,6 +637,7 @@ void MislMotionTick()
 		{
 			SceneHooksSetPose(false, NULL, 0, settings.blendHalfLife, false);
 			SceneHooksSetBodyPhysics(0.0f, 0.0f, 0.0f);
+			SceneHooksSetFootPhysics(0.0f, 0.0f, 0.0f, 0.0f);
 			g_wasActive = false;
 		}
 		UpdateTelemetry(false, "none", phys, match);
@@ -630,6 +654,7 @@ void MislMotionTick()
 		SceneHooksSetBodyPhysics(phys.leanPitch, phys.leanRoll, phys.bodyYawOffset);
 	else
 		SceneHooksSetBodyPhysics(0.0f, 0.0f, 0.0f);
+	SceneHooksSetFootPhysics(phys.comDrop, phys.anklePitchBias, phys.footCompression, phys.groundSpeedRatio);
 	SceneHooksSetPose(true, g_pose, g_poseKey, settings.blendHalfLife, match.discontinuity);
 	g_wasActive = true;
 
@@ -639,10 +664,14 @@ void MislMotionTick()
 	{
 		g_lastMotionDiagnostic = nowMs;
 		const MislClipInfo * c = g_db.GetClip((uint32_t)match.clipIndex);
-		_MESSAGE("MISL MM: clip=%s speed=%.1f/%.1f rate=%.2fx slope=%.1fdeg(%s) lean=(%.1f,%.1f) yawOff=%.1f score=%.3f",
+		float fkZ = 0.0f, yawCS = 0.0f;
+		SceneHooksGetFootDiag(&fkZ, &yawCS);
+		_MESSAGE("MISL MM: clip=%s speed=%.1f/%.1f rate=%.2fx slope=%.1fdeg(%s) lean=(%.1f,%.1f) rotZ=%.1f freeX=%.2f tps=0x%X/%d fkZ=%.2f drop=%.2f yawCS=%.1f score=%.3f",
 			c ? c->id.c_str() : "-", phys.speedXY, phys.desiredSpeed, match.playbackRate,
 			phys.slopeDegrees, TerrainName(phys.terrain),
-			phys.leanPitch * 57.2958f, phys.leanRoll * 57.2958f, phys.bodyYawOffset * 57.2958f, match.matchScore);
+			phys.leanPitch * 57.2958f, phys.leanRoll * 57.2958f,
+			diagRotZ * 57.2958f, diagFreeRotX, diagTpsFlags, diagTpsFree,
+			fkZ, phys.comDrop, yawCS, match.matchScore);
 	}
 }
 

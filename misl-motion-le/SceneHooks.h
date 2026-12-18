@@ -15,6 +15,8 @@ void SceneHooksConfigure(int poseMode, float entryBlend, float exitBlend);
 void SceneHooksSetExitBlend(float seconds);
 void SceneHooksSetInertialHalfLife(float seconds);
 void SceneHooksSetBodyPhysics(float leanPitchRad, float leanRollRad, float bodyYawOffsetRad);
+void SceneHooksSetFootPhysics(float comDropUnits, float anklePitchRad, float footCompression, float groundSpeedRatio);
+void SceneHooksGetFootDiag(float * fkComCorrZ, float * comToSpineYawDeg);
 
 void SceneHooksBindBones(const int * entryIndex);
 bool SceneHooksConfigureBoneCatalog(int boneCount, const char * const * names, const float * restPose);

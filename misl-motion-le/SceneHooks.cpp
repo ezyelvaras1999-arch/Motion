@@ -89,6 +89,8 @@ namespace
 	bool				g_reqDiscontinuity = false;
 	float				g_inertialHalfLife = 0.12f;
 	float				g_leanPitch = 0.0f, g_leanRoll = 0.0f, g_bodyYawOffset = 0.0f;
+	float				g_footComDrop = 0.0f, g_anklePitchBias = 0.0f, g_footCompression = 0.0f, g_groundSpeedRatio = 0.0f;
+	float				g_fkComCorrZ = 0.0f, g_diagComSpineYawDeg = 0.0f;
 	int					g_curKey = -1;
 	bool				g_haveOut = false;
 	float				g_out[kSceneMaxBones * 10];
@@ -311,6 +313,44 @@ namespace
 		}
 	}
 
+	void RotateVecByQuat(const float * q, const float * v, float * out)
+	{
+		// out = v + 2*q_xyz x (q_xyz x v + q_w * v)
+		const float cx = q[1]*v[2] - q[2]*v[1] + q[3]*v[0];
+		const float cy = q[2]*v[0] - q[0]*v[2] + q[3]*v[1];
+		const float cz = q[0]*v[1] - q[1]*v[0] + q[3]*v[2];
+		out[0] = v[0] + 2.0f * (q[1]*cz - q[2]*cy);
+		out[1] = v[1] + 2.0f * (q[2]*cx - q[0]*cz);
+		out[2] = v[2] + 2.0f * (q[0]*cy - q[1]*cx);
+	}
+
+	float ComputeLegFootZ(const float * pose, int thigh, int calf, int foot)
+	{
+		// Compact FK chain: COM(4) -> Pelvis(5) -> Thigh -> Calf -> Foot (local space)
+		const int chain[5] = { 4, 5, thigh, calf, foot };
+		float pos[3] = { 0.0f, 0.0f, 0.0f };
+		float rot[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+		for(int i = 0; i < 5; ++i)
+		{
+			const float * b = pose + chain[i] * 10;
+			float step[3];
+			RotateVecByQuat(rot, b, step);
+			pos[0] += step[0]; pos[1] += step[1]; pos[2] += step[2];
+			float nr[4];
+			QMul(rot, b + 3, nr);
+			const float n = sqrtf(nr[0]*nr[0] + nr[1]*nr[1] + nr[2]*nr[2] + nr[3]*nr[3]);
+			if(n > 1e-6f) { rot[0]=nr[0]/n; rot[1]=nr[1]/n; rot[2]=nr[2]/n; rot[3]=nr[3]/n; }
+		}
+		return pos[2];
+	}
+
+	float QuatYawDeg(const float * q)
+	{
+		const float siny = 2.0f * (q[3] * q[2] + q[0] * q[1]);
+		const float cosy = 1.0f - 2.0f * (q[1] * q[1] + q[2] * q[2]);
+		return atan2f(siny, cosy) * 57.2957795f;
+	}
+
 	void ComposeBoneP(int bone, Tr * local, const float * out, float w)
 	{
 		// NPC Root [Root] stays 100% native so Havok capsule & camera stay aligned.
@@ -323,33 +363,17 @@ namespace
 		float q[4];
 		QSlerp(qn, p + 3, w, q);
 
-		if(bone == 4 || bone == 5)
-		{
-			// Vanilla forward-facing lock: strip clip Z-yaw twist from NPC COM [COM ] and NPC Pelvis [Pelv]
-			// so strafe/diagonal clips keep the body facing forward instead of turning like TDM.
-			auto extractYawZ = [](const float * quat, float * outQt) {
-				const float len = sqrtf(quat[2] * quat[2] + quat[3] * quat[3]);
-				if(len > 1e-5f) { outQt[0] = 0.0f; outQt[1] = 0.0f; outQt[2] = quat[2] / len; outQt[3] = quat[3] / len; }
-				else { outQt[0] = 0.0f; outQt[1] = 0.0f; outQt[2] = 0.0f; outQt[3] = 1.0f; }
-			};
-			float qtClip[4], qtNative[4], qtClipConj[4], qSwing[4], qLocked[4];
-			extractYawZ(q, qtClip);
-			extractYawZ(qn, qtNative);
-			qtClipConj[0] = -qtClip[0]; qtClipConj[1] = -qtClip[1]; qtClipConj[2] = -qtClip[2]; qtClipConj[3] = qtClip[3];
-			QMul(qtClipConj, q, qSwing);
-			QMul(qtNative, qSwing, qLocked);
-			const float ln = sqrtf(qLocked[0]*qLocked[0] + qLocked[1]*qLocked[1] + qLocked[2]*qLocked[2] + qLocked[3]*qLocked[3]);
-			if(ln > 1e-6f) { q[0]=qLocked[0]/ln; q[1]=qLocked[1]/ln; q[2]=qLocked[2]/ln; q[3]=qLocked[3]/ln; }
-		}
+		// Note: isolated COM/Pelvis Z-yaw lock removed so GASP clips keep natural
+		// COM <-> Spine counter-rotation without twisting the torso.
 
 		if(bone == 4)
 		{
-
-			// NPC COM [COM ]: keep X/Y centered over Havok capsule (tiny hip sway only) and clamp Z bobbing
-			// so root-motion offsets in MISL clips never pull the character off-center or into the ground.
+			// NPC COM [COM ]: preserve natural stride bob + FK foot-ground contact + weight/impulse dip
 			const float * r4 = g_rest + 4 * 10;
 			auto clampS = [](float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); };
-			local->t[2] += clampS(p[2] - r4[2], -3.0f, 3.0f) * w;
+			const float clipBob = clampS(p[2] - r4[2], -6.5f, 6.5f);
+			const float totalComZ = clampS(clipBob + g_fkComCorrZ + g_footComDrop, -9.5f, 7.5f);
+			local->t[2] += totalComZ * w;
 
 			if(fabsf(g_leanPitch) + fabsf(g_leanRoll) + fabsf(g_bodyYawOffset) > 1e-4f)
 			{
@@ -360,6 +384,26 @@ namespace
 				const float n = sqrtf(qCombined[0]*qCombined[0] + qCombined[1]*qCombined[1] + qCombined[2]*qCombined[2] + qCombined[3]*qCombined[3]);
 				if(n > 1e-6f) { q[0]=qCombined[0]/n; q[1]=qCombined[1]/n; q[2]=qCombined[2]/n; q[3]=qCombined[3]/n; }
 			}
+		}
+		else if((bone == 7 || bone == 10) && g_footCompression > 0.01f)
+		{
+			// Subtle knee bend loading during push-off, braking and steep slopes (L/R Calf)
+			float qKnee[4];
+			EulerYXZToQuat(g_footCompression * 0.14f * w, 0.0f, 0.0f, qKnee);
+			float qCombined[4];
+			QMul(q, qKnee, qCombined);
+			const float n = sqrtf(qCombined[0]*qCombined[0] + qCombined[1]*qCombined[1] + qCombined[2]*qCombined[2] + qCombined[3]*qCombined[3]);
+			if(n > 1e-6f) { q[0]=qCombined[0]/n; q[1]=qCombined[1]/n; q[2]=qCombined[2]/n; q[3]=qCombined[3]/n; }
+		}
+		else if((bone == 8 || bone == 11) && fabsf(g_anklePitchBias) > 1e-4f)
+		{
+			// Ground/impulse ankle pitch bias so heels/toes meet the ground (L/R Foot)
+			float qAnkle[4];
+			EulerYXZToQuat(-g_anklePitchBias * w, 0.0f, 0.0f, qAnkle);
+			float qCombined[4];
+			QMul(q, qAnkle, qCombined);
+			const float n = sqrtf(qCombined[0]*qCombined[0] + qCombined[1]*qCombined[1] + qCombined[2]*qCombined[2] + qCombined[3]*qCombined[3]);
+			if(n > 1e-6f) { q[0]=qCombined[0]/n; q[1]=qCombined[1]/n; q[2]=qCombined[2]/n; q[3]=qCombined[3]/n; }
 		}
 		else if(bone == 24 && (fabsf(g_leanPitch) + fabsf(g_leanRoll) > 1e-4f))
 		{
@@ -445,6 +489,31 @@ namespace
 				}
 			}
 
+			// Compute exact FK foot-ground contact correction & COM-Spine yaw diagnostic
+			if(g_boneCount > 24 && g_restReady)
+			{
+				const float restL = ComputeLegFootZ(g_rest, 6, 7, 8);
+				const float restR = ComputeLegFootZ(g_rest, 9, 10, 11);
+				const float restMin = restL < restR ? restL : restR;
+
+				const float curL = ComputeLegFootZ(g_out, 6, 7, 8);
+				const float curR = ComputeLegFootZ(g_out, 9, 10, 11);
+				const float curMin = curL < curR ? curL : curR;
+
+				float rawErrZ = restMin - curMin;
+				if(rawErrZ < -6.5f) rawErrZ = -6.5f;
+				if(rawErrZ > 6.5f) rawErrZ = 6.5f;
+				const float alphaFK = 1.0f - expf(-0.69314718f * dt / 0.035f);
+				g_fkComCorrZ += (rawErrZ - g_fkComCorrZ) * alphaFK;
+
+				const float yawCom = QuatYawDeg(g_out + 4 * 10 + 3);
+				const float yawSpine = QuatYawDeg(g_out + 24 * 10 + 3);
+				float dy = yawCom - yawSpine;
+				while(dy > 180.0f) dy -= 360.0f;
+				while(dy < -180.0f) dy += 360.0f;
+				g_diagComSpineYawDeg = dy;
+			}
+
 			g_haveOut = true;
 			g_weightRaw = g_entryBlend > 0.001f ? g_weightRaw + dt / g_entryBlend : 1.0f;
 			if(g_weightRaw > 1.0f) g_weightRaw = 1.0f;
@@ -456,9 +525,9 @@ namespace
 			if(g_haveOut)
 			{
 				g_weightRaw = g_exitBlend > 0.001f ? g_weightRaw - dt / g_exitBlend : 0.0f;
-				if(g_weightRaw <= 0.0f) { g_weightRaw = 0.0f; g_haveOut = false; }
+				if(g_weightRaw <= 0.0f) { g_weightRaw = 0.0f; g_haveOut = false; g_fkComCorrZ = 0.0f; }
 			}
-			else g_weightRaw = 0.0f;
+			else { g_weightRaw = 0.0f; g_fkComCorrZ = 0.0f; }
 		}
 
 		g_frameWeight = Ease(g_weightRaw);
@@ -1052,6 +1121,21 @@ void SceneHooksSetBodyPhysics(float leanPitchRad, float leanRollRad, float bodyY
 	g_leanPitch = clampP(leanPitchRad, -0.30f, 0.30f);
 	g_leanRoll = clampP(leanRollRad, -0.30f, 0.30f);
 	g_bodyYawOffset = clampP(bodyYawOffsetRad, -0.45f, 0.45f);
+}
+
+void SceneHooksSetFootPhysics(float comDropUnits, float anklePitchRad, float footCompression, float groundSpeedRatio)
+{
+	auto clampP = [](float v, float lo, float hi) { return !(v == v) ? 0.0f : (v < lo ? lo : (v > hi ? hi : v)); };
+	g_footComDrop = clampP(comDropUnits, -5.5f, 2.0f);
+	g_anklePitchBias = clampP(anklePitchRad, -0.28f, 0.28f);
+	g_footCompression = clampP(footCompression, 0.0f, 1.0f);
+	g_groundSpeedRatio = clampP(groundSpeedRatio, 0.0f, 2.0f);
+}
+
+void SceneHooksGetFootDiag(float * fkComCorrZ, float * comToSpineYawDeg)
+{
+	if(fkComCorrZ) *fkComCorrZ = g_fkComCorrZ;
+	if(comToSpineYawDeg) *comToSpineYawDeg = g_diagComSpineYawDeg;
 }
 
 void SceneHooksBindBones(const int * entryIndex)

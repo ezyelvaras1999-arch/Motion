@@ -46,6 +46,12 @@ struct MotionPhysicsState
 	float leanRoll;               // +right bank (rad)
 	float bodyYawOffset;          // smoothed body yaw offset relative to actor root (rad)
 
+	// Ground contact, weight & impulse physics
+	float comDrop;                // vertical COM offset (Skyrim units, negative = crouch/load)
+	float anklePitchBias;         // ankle pitch bias (rad, +dorsiflex/uphill, -pushoff/downhill)
+	float footCompression;        // 0..1 knee/pelvis loading during push-off & braking
+	float groundSpeedRatio;       // smoothed speedXY / 350.0f
+
 	// 3-point future trajectory in actor-local space (t = 0.2s, 0.4s, 0.6s)
 	TrajectoryPoint trajectory[3];
 };
@@ -74,5 +80,10 @@ private:
 	float m_smoothedYawRate;
 	float m_bodyYawOffset;
 	float m_bodyYawVel;
+	float m_comDrop;
+	float m_comDropVel;
+	float m_anklePitchBias;
+	float m_footCompression;
+	float m_groundSpeedRatio;
 	MotionPhysicsState m_state;
 };
